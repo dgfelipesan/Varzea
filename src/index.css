@@ -1,10 +1,27 @@
+@import url('https://fonts.googleapis.com/css2?family=Barlow+Condensed:ital,wght@0,600;0,700;0,800;1,800&family=Inter:wght@400;500;600;700;800&display=swap');
 @import 'tailwindcss';
+
+@theme {
+  --font-sans: 'Inter', sans-serif;
+  --font-display: 'Barlow Condensed', sans-serif;
+  --color-base: #0b1018;
+  --color-ink: #0b1018;
+  --color-panel: #131b27;
+  --color-raised: #1a2432;
+  --color-edge: #263345;
+  --color-muted: #a5b2c4;
+  --color-acid: #c2fa58;
+}
 
 @layer base {
   html {
+    color-scheme: dark;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
   }
+
+  body { @apply bg-base text-slate-100 text-sm; }
+  button { @apply cursor-pointer; }
 
   :where(a, button, input, select, textarea, summary, [role='button'], [role='tab']):focus-visible {
     outline: 2px solid currentColor;

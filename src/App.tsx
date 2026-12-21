@@ -1,3 +1,199 @@
+import { useEffect, useRef, useState } from 'react'
+import type { FormEvent, ReactNode } from 'react'
+
+const paths = {
+  home: 'M3 10l9-7 9 7v10a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1z',
+  calendar: 'M4 6h16v15H4zM4 10h16M8 3v5m8-5v5',
+  ball: 'M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm0 5 4 3-1.5 4.5h-5L8 10zm0 0V2m4 8 5-2m-6.5 6.5 3.5 5m-8.5-5-3.5 5M8 10 3 8',
+  trophy: 'M8 3h8v7a4 4 0 0 1-8 0zm0 2H4v2a4 4 0 0 0 4 4m8-6h4v2a4 4 0 0 1-4 4m-4 3v6m-5 1h10',
+  user: 'M16 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0zM4 21v-2a5 5 0 0 1 5-5h6a5 5 0 0 1 5 5v2',
+  pin: 'M20 10c0 6-8 11-8 11S4 16 4 10a8 8 0 0 1 16 0zm-5 0a3 3 0 1 1-6 0 3 3 0 0 1 6 0z',
+  whistle: 'M3 12h7l3-4h8v4h-6l-2 4a5 5 0 1 1-10-4zM17 3v2m4 0-2 1',
+  search: 'M16 16l5 5M18 10a8 8 0 1 1-16 0 8 8 0 0 1 16 0z',
+  bell: 'M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9zm-8 12a2 2 0 0 0 4 0',
+  plus: 'M12 5v14M5 12h14', arrow: 'M4 12h15m-6-6 6 6-6 6', chevron: 'm9 5 7 7-7 7',
+  heart: 'M20.8 4.8a5 5 0 0 0-7.1 0L12 6.5l-1.7-1.7a5 5 0 0 0-7.1 7.1L12 21l8.8-9.1a5 5 0 0 0 0-7.1z',
+  chat: 'M21 11.5a8.5 8.5 0 0 1-8.5 8.5H4l1.5-4A8.5 8.5 0 1 1 21 11.5z',
+  share: 'M8 13l8 5M8 11l8-5M8 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0zm14-7a3 3 0 1 1-6 0 3 3 0 0 1 6 0zm0 14a3 3 0 1 1-6 0 3 3 0 0 1 6 0z',
+  image: 'M3 4h18v16H3zM3 17l6-6 4 4 3-3 5 5M16 8h.01',
+  video: 'M3 5h13v14H3zM16 10l5-3v10l-5-3', clock: 'M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm0 5v5l3 2',
+  close: 'm6 6 12 12M18 6 6 18', dots: 'M5 12h.01M12 12h.01M19 12h.01',
+  bolt: 'm13 2-9 12h7l-1 8 10-12h-7z', check: 'm5 12 4 4L19 6',
+}
+type Glyph = keyof typeof paths
+function Icon({ name, size = 20 }: { name: Glyph; size?: number }) {
+  return <svg aria-hidden="true" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={name === 'dots' ? 3 : 1.75} strokeLinecap="round" strokeLinejoin="round"><path d={paths[name]} /></svg>
+}
+const nav = [['Início', 'home'], ['Jogos', 'calendar'], ['Gols', 'ball'], ['Ranking', 'trophy'], ['Perfil', 'user'], ['Quadras', 'pin'], ['Encerrar partida', 'whistle']] as const
+type View = typeof nav[number][0]
+type Player = { name: string; pos: string; goals: number; saves: number; tackles: number; sum: number; votes: number; clips: number; avatar?: string; bio?: string }
+const players: Player[] = [
+  { name: 'Você', pos: 'Linha', goals: 3, saves: 0, tackles: 4, sum: 7, votes: 2, clips: 0 },
+  { name: 'Rafa Martins', pos: 'Goleiro', goals: 0, saves: 21, tackles: 0, sum: 23, votes: 5, clips: 0, avatar: '12' },
+  { name: 'Bia Santos', pos: 'Zagueira', goals: 2, saves: 0, tackles: 18, sum: 19, votes: 4, clips: 0, avatar: '47' },
+  { name: 'Léo Oliveira', pos: 'Atacante', goals: 11, saves: 0, tackles: 3, sum: 18, votes: 4, clips: 0, avatar: '11' },
+]
+type Place = { name: string; type: string; access: string }
+const places: Place[] = [{ name: 'Quadra da Praça Central', type: 'Quadra', access: 'Pública' }, { name: 'Arena Gol de Placa', type: 'Society', access: 'Privada' }, { name: 'Campo do Bairro', type: 'Campo', access: 'Pública' }]
+type Game = { place: number; date: string; line: number; bench: number; price: number; squad: Record<string, string> }
+type Post = { id: number; by: number; text: string; likes: number; liked?: boolean; comments: string[]; shares: number; image?: string; video?: string; clip?: boolean }
+const future = (days: number, hour: number) => { const d = new Date(); d.setDate(d.getDate() + days); d.setHours(hour, 0, 0, 0); return d.toISOString() }
+const seed = {
+  players, places, following: [] as number[],
+  games: [{ place: 1, date: future(3, 20), line: 12, bench: 4, price: 180, squad: { 1: 'Goleiro', 2: 'Zagueiro', 3: 'Atacante' } }, { place: 0, date: future(6, 9), line: 8, bench: 3, price: 0, squad: { 3: 'Pivô' } }] as Game[],
+  posts: [{ id: 1, by: 1, text: 'Noite de futebol na várzea. Fechei o gol hoje! Quem topa a revanche no próximo jogo?', likes: 24, comments: ['Bia Santos: Tô dentro!', 'Léo Oliveira: Já quero a revanche.'], shares: 3, image: '/varzea-field.jpg' }, { id: 2, by: 2, text: 'Às vezes o melhor lance da partida é aquele desarme que ninguém filmou.', likes: 12, comments: [], shares: 0 }] as Post[],
+}
+const points = (p: Player) => p.goals * 10 + p.saves * 3 + p.tackles * 2 + p.clips * 5
+const rating = (p: Player) => p.votes ? p.sum / p.votes : 0
+const fmtDate = (date: string) => new Date(date).toLocaleDateString('pt-BR', { weekday: 'short', day: '2-digit', month: 'short' })
+const fmtTime = (date: string) => new Date(date).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })
+const money = (v: number) => v.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })
+const card = 'rounded-2xl border border-edge bg-panel'
+const primary = 'inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-acid px-4 font-bold text-ink hover:bg-[#d6ff8e]'
+const secondary = 'inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-edge bg-raised px-3 font-semibold hover:border-muted'
+const field = 'min-h-11 w-full rounded-xl border border-edge bg-base px-3 py-2 text-slate-100 placeholder:text-muted'
+const iconButton = 'relative grid size-11 shrink-0 place-items-center rounded-xl text-muted hover:bg-raised hover:text-acid'
+const title = 'font-display text-4xl leading-none font-extrabold uppercase tracking-wide'
+function Avatar({ player, size = 42 }: { player: Player; size?: number }) {
+  const [failed, setFailed] = useState(false)
+  return <span className="relative grid shrink-0 place-items-center overflow-hidden rounded-full bg-[#284233] font-bold text-acid ring-1 ring-white/15" style={{ width: size, height: size }}>{player.name.split(' ').slice(0, 2).map(n => n[0]).join('')}{player.avatar && !failed && <img className="absolute inset-0 size-full object-cover" src={player.avatar.startsWith('data:') ? player.avatar : `https://i.pravatar.cc/100?img=${player.avatar}`} alt="" onError={() => setFailed(true)} />}</span>
+}
+function Pitch() {
+  return <svg aria-hidden="true" viewBox="0 0 210 135" className="pointer-events-none absolute -right-8 -top-6 w-56 rotate-[-18deg] text-acid/25" fill="none" stroke="currentColor" strokeWidth="1.4"><rect x="7" y="8" width="196" height="119" rx="5"/><path d="M105 8v119M7 39h34v57H7m196-57h-34v57h34M7 51h15v33H7m196-33h-15v33h15"/><circle cx="105" cy="67.5" r="21"/><circle cx="105" cy="67.5" r="2"/></svg>
+}
+function Modal({ title: heading, close, children }: { title: string; close: () => void; children: ReactNode }) {
+  const ref = useRef<HTMLDialogElement>(null)
+  useEffect(() => { ref.current?.showModal() }, [])
+  return <dialog ref={ref} aria-labelledby="modal-title" onCancel={e => { e.preventDefault(); close() }} className={`fixed inset-0 m-auto max-h-[85dvh] w-[calc(100%-2rem)] max-w-lg overflow-y-auto p-5 text-slate-100 backdrop:bg-black/70 ${card}`}><div className="mb-4 flex items-center justify-between gap-2"><h2 id="modal-title" className={title}>{heading}</h2><button className={iconButton} aria-label="Fechar" onClick={close}><Icon name="close" /></button></div>{children}</dialog>
+}
+function Form({ onSave, children, action }: { onSave: (d: FormData) => void; children: ReactNode; action: string }) {
+  return <form className="grid gap-3" onSubmit={(e: FormEvent<HTMLFormElement>) => { e.preventDefault(); onSave(new FormData(e.currentTarget)) }}>{children}<button className={primary}>{action}</button></form>
+}
+function Input({ label, name, type = 'text', value, min, step, required = true }: { label: string; name: string; type?: string; value?: string | number; min?: number; step?: string; required?: boolean }) {
+  return <label className="grid gap-1.5 font-medium">{label}<input className={field} name={name} type={type} defaultValue={value} min={min} step={step} required={required} /></label>
+}
+function Select({ label, name, options, value, change }: { label: string; name: string; options: string[]; value?: string; change?: (s: string) => void }) {
+  return <label className="grid gap-1.5 font-medium">{label}<select className={field} name={name} defaultValue={value} onChange={e => change?.(e.target.value)}>{options.map(o => <option key={o}>{o}</option>)}</select></label>
+}
+const str = (d: FormData, k: string) => String(d.get(k) ?? '').trim()
+const num = (d: FormData, k: string) => Number(d.get(k)) || 0
+const rules = (type: string) => type === 'Campo' ? { line: 20, bench: 6, roles: ['Zagueiro', 'Lateral', 'Meio-campo', 'Atacante'] } : type === 'Society' ? { line: 12, bench: 4, roles: ['Zagueiro', 'Ala', 'Atacante'] } : { line: 8, bench: 3, roles: ['Fixo', 'Ala', 'Pivô'] }
+
 export default function App() {
-  return <div className="min-h-screen flex items-center justify-center"></div>
+  const [data, setData] = useState<typeof seed>(() => { try { return JSON.parse(localStorage.getItem('varzea-social-v1') || 'null') || seed } catch { return seed } })
+  const [view, setView] = useState<View>('Início')
+  const [filter, setFilter] = useState('Para você')
+  const [query, setQuery] = useState('')
+  const [modal, setModal] = useState('')
+  const [comment, setComment] = useState<number>()
+  const [menu, setMenu] = useState<number>()
+  const [toast, setToast] = useState('')
+  const [metric, setMetric] = useState('Pontos')
+  const [placeIndex, setPlaceIndex] = useState(0)
+  const [galleryErrors, setGalleryErrors] = useState<number[]>([])
+  const [joinChoice, setJoinChoice] = useState<Record<string, string>>({})
+  const [squadOpen, setSquadOpen] = useState<number>()
+  const [mobileSearch, setMobileSearch] = useState(false)
+  useEffect(() => { try { localStorage.setItem('varzea-social-v1', JSON.stringify({ ...data, posts: data.posts.map(p => ({ ...p, video: undefined, image: p.image?.startsWith('blob:') ? undefined : p.image })) })) } catch { /* browser storage may be unavailable */ } }, [data])
+  useEffect(() => { if (!toast) return; const t = setTimeout(() => setToast(''), 3300); return () => clearTimeout(t) }, [toast])
+  const go = (v: View) => { setView(v); setQuery(''); setMobileSearch(false); window.scrollTo({ top: 0 }) }
+  const me = data.players[0]
+  const upcoming = data.games.map((g, i) => ({ g, i })).sort((a, b) => a.g.date.localeCompare(b.g.date))
+  const next = upcoming.find(({ g }) => new Date(g.date) > new Date())?.g
+  const matches = (s: string) => s.toLocaleLowerCase('pt-BR').normalize('NFD').replace(/\p{Diacritic}/gu, '').includes(query.toLocaleLowerCase('pt-BR').normalize('NFD').replace(/\p{Diacritic}/gu, '').trim())
+  const valueOf = (p: Player, mode: string) => mode === 'Gols' ? p.goals : mode === 'Defesas' ? p.saves : mode === 'Desarmes' ? p.tackles : mode === 'Estrelas' ? +rating(p).toFixed(1) : points(p)
+  const ranked = (mode: string) => [...data.players].sort((a, b) => valueOf(b, mode) - valueOf(a, mode))
+  const patchPost = (id: number, fn: (p: Post) => Post) => setData(d => ({ ...d, posts: d.posts.map(p => p.id === id ? fn(p) : p) }))
+  const done = (message: string) => { setModal(''); setToast(message) }
+  const publish = (d: FormData) => {
+    const file = d.get('media') as File | null
+    const clip = modal === 'Vídeo'
+    const text = str(d, 'text')
+    if (!text) return
+    const url = file?.size ? URL.createObjectURL(file) : undefined
+    setData(s => ({ ...s, players: clip ? s.players.map((p, i) => i ? p : { ...p, clips: p.clips + 1 }) : s.players, posts: [{ id: Date.now(), by: 0, text, likes: 0, comments: [], shares: 0, clip, video: clip ? url : undefined, image: clip ? undefined : url }, ...s.posts] }))
+    setFilter('Para você'); setQuery(''); done('Publicação adicionada.')
+  }
+  const search = <label className="flex min-h-11 w-full items-center gap-3 rounded-xl border border-edge bg-base px-3 text-muted"><Icon name="search" size={18}/><input aria-label="Buscar nesta página" className="min-w-0 flex-1 bg-transparent text-slate-100 placeholder:text-muted" type="search" value={query} onChange={e => setQuery(e.target.value)} placeholder="Buscar na Várzea..." /></label>
+  const visiblePosts = data.posts.filter(p => (view === 'Gols' ? p.clip : filter !== 'Seguindo' || p.by === 0 || data.following.includes(p.by)) && matches(`${data.players[p.by].name} ${p.text}`))
+  const message = (text: string) => <p className={`${card} p-5 text-muted`}>{text}</p>
+  return <>
+    <header className="sticky top-0 z-20 border-b border-edge bg-panel">
+      <div className="mx-auto flex h-[72px] max-w-[1384px] items-center justify-between gap-4 px-4 sm:px-7">
+        <button className="flex min-h-11 shrink-0 items-center gap-2.5 text-left" onClick={() => go('Início')} aria-label="Várzea, início"><span className="grid size-10 place-items-center rounded-xl bg-acid text-ink"><Icon name="ball" size={24}/></span><span className="font-display text-[34px] leading-none font-extrabold italic tracking-wide">VÁRZEA<span className="text-acid">.</span></span></button>
+        <div className="hidden w-[390px] md:block">{search}</div>
+        <div className="flex items-center gap-2"><button className={`${iconButton} md:hidden`} aria-label="Buscar" aria-expanded={mobileSearch} onClick={() => setMobileSearch(v => !v)}><Icon name="search"/></button><button className={`${iconButton} border border-edge`} aria-label="Notificações" onClick={() => setModal('Notificações')}><Icon name="bell"/><span className="absolute right-2.5 top-2 size-2 rounded-full bg-acid"/></button><button className="ml-1 grid min-h-11 min-w-11 place-items-center" aria-label="Meu perfil" onClick={() => go('Perfil')}><Avatar player={me} size={34}/></button></div>
+      </div>
+      {mobileSearch && <div className="px-4 pb-3 md:hidden">{search}</div>}
+    </header>
+    <div className="mx-auto grid max-w-[1384px] gap-5 px-4 pt-5 pb-28 sm:px-7 lg:grid-cols-[208px_minmax(0,1fr)] lg:gap-6 lg:pt-7 min-[1180px]:grid-cols-[216px_minmax(0,1fr)_300px] xl:gap-7">
+      <aside className="hidden lg:block">
+        <div className="sticky top-24 grid gap-5">
+          <div className={`${card} flex items-center gap-3 p-3`}><Avatar player={me}/><div className="min-w-0"><p className="truncate font-bold">{me.name}</p><p className="text-muted">{points(me)} pontos</p></div></div>
+          <nav aria-label="Navegação principal" className="grid gap-1"><p className="px-3 pb-1 text-xs font-bold tracking-[.18em] text-muted uppercase">Comunidade</p>{nav.map(([name, glyph], i) => <button key={name} aria-current={view === name ? 'page' : undefined} className={`flex min-h-11 items-center gap-3 rounded-xl px-3 text-left font-semibold ${i === 5 ? 'mt-3' : ''} ${view === name ? 'bg-acid/12 text-acid ring-1 ring-inset ring-acid/25' : 'text-muted hover:bg-panel hover:text-white'}`} onClick={() => go(name)}><Icon name={glyph}/>{name}</button>)}</nav>
+          <button className={primary} onClick={() => setModal('Publicar')}><Icon name="plus"/> Nova publicação</button>
+          <p className="px-2 leading-relaxed text-muted">Protótipo local · Várzea</p>
+        </div>
+      </aside>
+      <main className="min-w-0 space-y-4">
+        {view === 'Início' ? <>
+          <div className="relative isolate overflow-hidden rounded-2xl border border-[#35482c] bg-linear-to-r from-[#1c2e24] to-[#18271d] px-5 py-6 sm:px-7 sm:py-7">
+            <Pitch/><div className="relative"><p className="mb-2 flex items-center gap-2 text-xs font-bold tracking-[.19em] text-acid uppercase"><span className="size-2 rounded-full bg-acid"/> A rede do futebol</p><h1 className="font-display text-[clamp(2.6rem,5vw,4rem)] leading-[.92] font-extrabold italic uppercase">O jogo não acaba<br/> <span className="text-acid">no apito.</span></h1><p className="mt-3 max-w-[340px] text-slate-200">O ponto de encontro de quem vive o futebol de várzea.</p></div>
+          </div>
+          <div className="flex flex-wrap items-end justify-between gap-x-3 border-b border-edge"><h2 className="py-3 font-display text-3xl font-bold uppercase">Seu feed</h2><div className="flex gap-3" aria-label="Filtros do feed">{['Para você', 'Seguindo'].map(f => <button key={f} aria-pressed={filter === f} className={`min-h-12 border-b-2 px-1 font-semibold ${filter === f ? 'border-acid text-acid' : 'border-transparent text-muted hover:text-white'}`} onClick={() => setFilter(f)}>{f}</button>)}</div></div>
+          <section aria-label="Criar publicação" className={`${card} p-3 sm:p-4`}><div className="flex items-center gap-3"><Avatar player={me}/><button className="min-h-11 flex-1 rounded-xl border border-edge bg-base px-3 text-left text-muted hover:border-muted" onClick={() => setModal('Publicar')}>O que rolou no jogo?</button></div><div className="mt-2.5 flex flex-wrap items-center justify-between gap-1 border-t border-edge pt-2"><div className="flex flex-wrap gap-1"><button className="flex min-h-11 items-center gap-2 rounded-lg px-2 text-muted hover:bg-raised hover:text-acid" onClick={() => setModal('Foto')}><Icon name="image" size={18}/> Foto</button><button className="flex min-h-11 items-center gap-2 rounded-lg px-2 text-muted hover:bg-raised hover:text-acid" onClick={() => setModal('Vídeo')}><Icon name="video" size={18}/> Vídeo</button></div><button className={primary} onClick={() => setModal('Publicar')}>Publicar <span className="hidden sm:inline"><Icon name="arrow" size={16}/></span></button></div></section>
+        </> : <div className="flex flex-wrap items-center justify-between gap-3 py-2"><h1 className={title}>{view}</h1>{(['Jogos', 'Gols', 'Quadras', 'Perfil'] as View[]).includes(view) && <button className={primary} onClick={() => { setPlaceIndex(0); setModal({ Jogos: 'Marcar jogo', Gols: 'Vídeo', Quadras: 'Cadastrar local', Perfil: 'Editar perfil' }[view as 'Jogos'|'Gols'|'Quadras'|'Perfil']) }}><Icon name={view === 'Perfil' ? 'user' : 'plus'} size={18}/>{{ Jogos: 'Marcar jogo', Gols: 'Publicar vídeo', Quadras: 'Cadastrar local', Perfil: 'Editar perfil' }[view as 'Jogos'|'Gols'|'Quadras'|'Perfil']}</button>}</div>}
+        {(view === 'Início' || view === 'Gols') && (visiblePosts.length ? visiblePosts.map(p => <article key={p.id} className={`${card} overflow-hidden`}>
+          <div className="flex items-center gap-3 px-4 pt-3"><Avatar player={data.players[p.by]}/><div className="min-w-0 flex-1"><p className="truncate font-bold">{data.players[p.by].name}</p><p className="text-muted">{p.id === 1 ? 'Arena Gol de Placa · 2 h atrás' : p.id === 2 ? 'Comunidade · 4 h atrás' : 'Comunidade · Nesta sessão'}</p></div><button className={iconButton} aria-label="Opções da publicação" aria-expanded={menu === p.id} onClick={() => setMenu(menu === p.id ? undefined : p.id)}><Icon name="dots"/></button></div>
+          {menu === p.id && <div className="flex justify-end px-4"><button className={secondary} onClick={() => { setMenu(undefined); setModal('Detalhes da publicação') }}>Ver informações</button></div>}
+          <p className="break-words px-4 py-3 leading-relaxed text-slate-200">{p.text}</p>
+          {p.image && (galleryErrors.includes(p.id) ? <div className="grid aspect-video place-items-center bg-raised text-muted"><span>Imagem indisponível</span></div> : <div className="relative"><img src={p.image} alt={p.id === 1 ? 'Jogadores em campo sob refletores à noite' : 'Foto da publicação'} className="aspect-[2/1] w-full object-cover object-[center_53%]" onError={() => setGalleryErrors(old => [...old, p.id])}/>{p.id === 1 && <span className="absolute left-4 top-4 flex items-center gap-1.5 rounded-md bg-acid px-2 py-1 text-xs font-extrabold tracking-wider text-ink uppercase"><Icon name="bolt" size={13}/> Da comunidade</span>}</div>)}
+          {p.clip && (p.video ? <video controls src={p.video} className="max-h-96 w-full bg-black" /> : <p className="mx-4 rounded-xl bg-base p-3 text-muted">O arquivo de vídeo só fica disponível na sessão em que foi publicado.</p>)}
+          <div className="flex flex-wrap gap-x-3 border-t border-edge px-3 py-1 sm:gap-x-6"><button className={`flex min-h-11 items-center gap-2 rounded-lg px-2 ${p.liked ? 'text-acid' : 'text-muted hover:text-acid'}`} aria-label={`Curtir, ${p.likes} curtidas`} aria-pressed={!!p.liked} onClick={() => patchPost(p.id, x => ({ ...x, liked: !x.liked, likes: x.likes + (x.liked ? -1 : 1) }))}><Icon name="heart" size={18}/>{p.likes}</button><button className="flex min-h-11 items-center gap-2 rounded-lg px-2 text-muted hover:text-acid" aria-label={`Comentários, ${p.comments.length}`} aria-expanded={comment === p.id} onClick={() => setComment(comment === p.id ? undefined : p.id)}><Icon name="chat" size={18}/>{p.comments.length}</button><button className="flex min-h-11 items-center gap-2 rounded-lg px-2 text-muted hover:text-acid" aria-label={`Republicar no feed, ${p.shares} compartilhamentos`} onClick={() => { setData(s => ({ ...s, posts: [{ ...p, id: Date.now(), by: 0, text: `Compartilhado de ${s.players[p.by].name}: ${p.text}`, likes: 0, liked: false, comments: [], shares: 0 }, ...s.posts.map(x => x.id === p.id ? { ...x, shares: x.shares + 1 } : x)] })); setToast('Republicado no seu feed.') }}><Icon name="share" size={18}/>{p.shares}</button></div>
+          {comment === p.id && <div className="grid gap-2 border-t border-edge p-4">{p.comments.map((c, i) => <p className="break-words text-muted" key={i}>{c}</p>)}<form className="flex gap-2" onSubmit={e => { e.preventDefault(); const text = str(new FormData(e.currentTarget), 'comment'); if (text) patchPost(p.id, x => ({ ...x, comments: [...x.comments, `${me.name}: ${text}`] })); e.currentTarget.reset() }}><input autoFocus name="comment" aria-label="Seu comentário" placeholder="Escreva um comentário" required className={field}/><button className={primary} aria-label="Enviar comentário"><Icon name="arrow" size={18}/></button></form></div>}
+        </article>) : message(query ? 'Nenhuma publicação encontrada.' : view === 'Gols' ? 'Nenhum gol publicado ainda. Envie o primeiro vídeo!' : 'Siga jogadores no Perfil para ver as publicações deles aqui.'))}
+        {view === 'Jogos' && <>
+          <div className="flex flex-wrap gap-2"><button className={secondary} onClick={() => go('Quadras')}><Icon name="pin" size={17}/> Quadras e campos</button><button className={secondary} onClick={() => go('Encerrar partida')}><Icon name="whistle" size={17}/> Encerrar partida</button></div>
+          {upcoming.filter(({ g }) => matches(data.places[g.place].name)).map(({ g, i }) => {
+            const venue = data.places[g.place]
+            const roster = Object.entries(g.squad)
+            const keep = roster.filter(([, r]) => r === 'Goleiro').length
+            const bench = roster.filter(([, r]) => r === 'Reserva').length
+            const line = roster.length - keep - bench
+            const available = [...(keep < 2 ? ['Goleiro'] : []), ...(line < g.line ? rules(venue.type).roles : []), ...(bench < g.bench ? ['Reserva'] : [])]
+            return <section key={i} className={`${card} grid gap-3 p-4 sm:p-5`}><p className="flex gap-2 font-bold text-acid"><Icon name="calendar" size={18}/>{fmtDate(g.date)} · {fmtTime(g.date)}</p><h2 className="text-xl font-bold">{venue.name}</h2><p className="text-muted">{venue.type} · {venue.access} · {g.price ? `${money(g.price)} no total${roster.length ? ` · ${money(Math.ceil(g.price * 100 / roster.length) / 100)} por jogador` : ''}` : 'Grátis'}</p><p className="text-muted">Goleiros {keep}/2 · Linha {line}/{g.line} · Reservas {bench}/{g.bench}</p><div className="flex flex-wrap gap-2"><button aria-expanded={squadOpen === i} className={secondary} onClick={() => setSquadOpen(squadOpen === i ? undefined : i)}>{squadOpen === i ? 'Ocultar jogadores' : 'Ver jogadores'}</button>{g.squad[0] || available.length ? <>{!g.squad[0] && <select aria-label="Posição para jogar" value={available.includes(joinChoice[i]) ? joinChoice[i] : available[0]} className={`${field} w-auto`} onChange={e => setJoinChoice(old => ({ ...old, [i]: e.target.value }))}>{available.map(r => <option key={r}>{r}</option>)}</select>}<button className={g.squad[0] ? secondary : primary} onClick={() => { setData(s => ({ ...s, games: s.games.map((x, j) => { if (j !== i) return x; const squad = { ...x.squad }; if (squad[0]) delete squad[0]; else squad[0] = available.includes(joinChoice[i]) ? joinChoice[i] : available[0]; return { ...x, squad } }) })); setToast(g.squad[0] ? 'Presença cancelada.' : 'Presença confirmada.') }}>{g.squad[0] ? 'Cancelar presença' : 'Confirmar presença'}</button></> : <p className="self-center text-muted">Jogo lotado</p>}</div>{squadOpen === i && <ul className="grid gap-2 border-t border-edge pt-3">{roster.length ? roster.map(([id, r]) => <li key={id}>{data.players[+id].name} · <span className="text-muted">{r}</span></li>) : <li className="text-muted">Ninguém confirmado ainda.</li>}</ul>}</section>
+          })}
+          {!upcoming.some(({ g }) => matches(data.places[g.place].name)) && message('Nenhum jogo encontrado.')}
+        </>}
+        {view === 'Quadras' && (data.places.some(p => matches(p.name)) ? data.places.filter(p => matches(p.name)).map((p, i) => <section className={`${card} flex gap-3 p-4`} key={i}><span className="grid size-11 shrink-0 place-items-center rounded-xl bg-acid/12 text-acid"><Icon name="pin"/></span><div><h2 className="font-bold">{p.name}</h2><p className="mt-1 text-muted">{p.type} · {p.access}</p></div></section>) : message('Nenhum local encontrado.'))}
+        {view === 'Ranking' && <section className={`${card} grid gap-3 p-4`}><Select label="Classificar por" name="metric" value={metric} change={setMetric} options={['Pontos', 'Gols', 'Defesas', 'Desarmes', 'Estrelas']}/>{ranked(metric).map((p, i) => matches(p.name) && <RankRow key={i} p={p} i={i} score={valueOf(p, metric)} label={metric.toLowerCase()}/>)}{!data.players.some(p => matches(p.name)) && <p className="text-muted">Nenhum jogador encontrado.</p>}</section>}
+        {view === 'Perfil' && <>
+          <section className={`${card} overflow-hidden`}><div className="relative h-20 overflow-hidden bg-[#203626]"><Pitch/></div><div className="relative -mt-7 grid gap-2 px-5 pb-5"><Avatar player={me} size={60}/><h2 className="text-xl font-bold">{me.name}</h2><p className="text-muted">{me.pos} · {data.following.length} conexões · ★ {rating(me).toFixed(1)}</p>{me.bio && <p className="break-words">{me.bio}</p>}<p>{me.goals} gols · {me.saves} defesas · {me.tackles} desarmes · <b className="text-acid">{points(me)} pontos</b></p></div></section>
+          <section className={`${card} grid gap-2 p-4`}><h2 className="font-display text-2xl font-bold uppercase">Pessoas</h2>{data.players.slice(1).map((p, i) => matches(p.name) && <div key={i} className="flex flex-wrap items-center gap-3 border-t border-edge pt-3"><Avatar player={p}/><div className="min-w-0 flex-1"><b>{p.name}</b><p className="text-muted">{p.pos}</p></div><button className={data.following.includes(i + 1) ? secondary : primary} aria-pressed={data.following.includes(i + 1)} onClick={() => setData(s => ({ ...s, following: s.following.includes(i + 1) ? s.following.filter(x => x !== i + 1) : [...s.following, i + 1] }))}>{data.following.includes(i + 1) ? 'Seguindo' : 'Seguir'}</button></div>)}{!data.players.slice(1).some(p => matches(p.name)) && <p className="text-muted">Nenhum jogador encontrado.</p>}</section>
+        </>}
+        {view === 'Encerrar partida' && <section className={`${card} p-4`}><p className="mb-4 text-muted">Registre os lances e avalie os colegas para atualizar o ranking local.</p><Form action="Finalizar partida" onSave={d => { setData(s => ({ ...s, players: s.players.map((p, i) => ({ ...p, goals: p.goals + num(d, `goals${i}`), saves: p.saves + num(d, `saves${i}`), tackles: p.tackles + num(d, `tackles${i}`), sum: p.sum + num(d, `rating${i}`), votes: p.votes + (i ? 1 : 0) })) })); go('Ranking'); done('Partida registrada.') }}><Select label="Local da partida" name="place" options={data.places.map(p => p.name)}/>{data.players.map((p, i) => <fieldset key={i} className="grid grid-cols-2 gap-2 rounded-xl border border-edge p-3 sm:grid-cols-4"><legend className="px-2 font-bold">{p.name}</legend>{[['Gols', 'goals'], ['Defesas', 'saves'], ['Desarmes', 'tackles']].map(([l, k]) => <Input key={k} label={l} name={`${k}${i}`} type="number" min={0} value={0}/>)}{i > 0 && <Select label="Nota" name={`rating${i}`} options={['1', '2', '3', '4', '5']} value="3"/>}</fieldset>)}</Form></section>}
+      </main>
+      <aside className="hidden min-[1180px]:block">
+        <div className="sticky top-24 grid gap-5">
+          <section className={`${card} overflow-hidden`}><div className="flex items-center gap-2 border-b border-edge px-4 py-3"><span className="grid size-8 place-items-center rounded-lg bg-acid/12 text-acid"><Icon name="calendar" size={17}/></span><h2 className="font-display text-[23px] font-bold uppercase">Próximo jogo</h2></div><div className="grid gap-3 p-4">{next ? <><span className="w-fit rounded-md bg-acid/12 px-2 py-1 text-xs font-bold tracking-wide text-acid uppercase">Vagas abertas</span><h3 className="text-lg leading-tight font-extrabold">{data.places[next.place].name}</h3><p className="flex items-center gap-2 text-muted"><Icon name="clock" size={17}/>{fmtDate(next.date)} · {fmtTime(next.date)}</p><p className="flex items-center gap-2 text-muted"><Icon name="pin" size={17}/>{data.places[next.place].type} · {data.places[next.place].access}</p></> : <p className="text-muted">Nenhum jogo marcado.</p>}<button className={`${primary} mt-1`} onClick={() => go('Jogos')}>{next ? 'Ver jogo' : 'Abrir agenda'} <Icon name="arrow" size={17}/></button></div></section>
+          <section className={`${card} overflow-hidden`}><div className="flex items-center gap-2 border-b border-edge px-4 py-3"><span className="grid size-8 place-items-center rounded-lg bg-acid/12 text-acid"><Icon name="trophy" size={17}/></span><h2 className="font-display text-[23px] font-bold uppercase">Destaques do ranking</h2></div><div className="grid gap-1 p-3">{ranked('Pontos').slice(0, 3).map((p, i) => <RankRow key={i} p={p} i={i} score={points(p)} label="pts"/>)}<button className={`${secondary} mt-2 text-acid`} onClick={() => go('Ranking')}>Ver ranking completo <Icon name="arrow" size={16}/></button></div></section>
+          <p className="px-1 text-muted">Feito para quem joga de verdade.</p>
+        </div>
+      </aside>
+    </div>
+    <nav aria-label="Navegação mobile" className="fixed inset-x-0 bottom-0 z-20 grid grid-cols-5 border-t border-edge bg-panel px-1 pt-1 pb-[max(.35rem,env(safe-area-inset-bottom))] lg:hidden">{nav.slice(0, 5).map(([name, glyph]) => <button className={`grid min-h-14 place-content-center justify-items-center gap-1 rounded-lg font-semibold ${view === name ? 'bg-acid/12 text-acid' : 'text-muted hover:text-white'}`} key={name} aria-current={view === name ? 'page' : undefined} onClick={() => go(name)}><Icon name={glyph} size={19}/>{name}</button>)}</nav>
+    {toast && <div role="status" className="fixed right-4 bottom-20 z-30 flex max-w-[calc(100%-2rem)] items-center gap-2 rounded-xl border border-acid/40 bg-panel px-4 py-3 text-acid shadow-xl lg:bottom-6"><Icon name="check"/>{toast}</div>}
+    {modal && <Modal key={modal} title={modal === 'Vídeo' ? 'Publicar vídeo' : modal === 'Foto' ? 'Publicar foto' : modal === 'Publicar' ? 'Nova publicação' : modal} close={() => setModal('')}>
+      {['Publicar', 'Foto', 'Vídeo'].includes(modal) && <Form action={modal === 'Vídeo' ? 'Publicar vídeo (+5 pontos)' : 'Publicar'} onSave={publish}><label className="grid gap-2">Texto da publicação<textarea autoFocus name="text" className={field} required maxLength={1000} rows={4} placeholder="O que rolou no jogo?" /></label>{modal !== 'Publicar' && <><label className="grid gap-2">Arquivo<input required name="media" className={field} type="file" accept={modal === 'Vídeo' ? 'video/*' : 'image/*'}/></label><p className="text-muted">O arquivo fica disponível até recarregar a página.</p></>}</Form>}
+      {modal === 'Notificações' && <p className="text-muted">{next ? `Próximo jogo: ${data.places[next.place].name}, ${fmtDate(next.date)} às ${fmtTime(next.date)}.` : 'Nenhuma novidade por aqui.'}</p>}
+      {modal === 'Detalhes da publicação' && <p className="text-muted">Curtidas, comentários e republicações deste protótipo ficam neste navegador.</p>}
+      {modal === 'Cadastrar local' && <Form action="Cadastrar local" onSave={d => { if (!str(d, 'name')) return; setData(s => ({ ...s, places: [...s.places, { name: str(d, 'name'), type: str(d, 'type'), access: str(d, 'access') }] })); done('Local cadastrado.') }}><Input label="Nome e bairro" name="name"/><Select label="Tipo" name="type" options={['Quadra', 'Society', 'Campo']}/><Select label="Acesso" name="access" options={['Pública', 'Privada']}/></Form>}
+      {modal === 'Marcar jogo' && <Form action="Marcar jogo" onSave={d => { const date = new Date(str(d, 'date')); if (!Number.isFinite(date.getTime()) || date <= new Date()) { setToast('Escolha uma data futura.'); return } setData(s => ({ ...s, games: [...s.games, { place: placeIndex, date: date.toISOString(), line: num(d, 'line'), bench: num(d, 'bench'), price: num(d, 'price'), squad: { 0: rules(s.places[placeIndex].type).roles[0] } }] })); done('Jogo marcado.') }}><label className="grid gap-1.5">Local<select className={field} value={placeIndex} onChange={e => setPlaceIndex(+e.target.value)}>{data.places.map((p, i) => <option key={i} value={i}>{p.name}</option>)}</select></label><Input label="Data e horário" name="date" type="datetime-local"/><div key={placeIndex} className="grid grid-cols-2 gap-2"><Input label="Jogadores na linha" name="line" type="number" min={1} value={rules(data.places[placeIndex].type).line}/><Input label="Reservas" name="bench" type="number" min={0} value={rules(data.places[placeIndex].type).bench}/></div>{data.places[placeIndex].access === 'Privada' && <Input label="Valor total (R$)" name="price" type="number" min={0} step="0.01"/>}</Form>}
+      {modal === 'Editar perfil' && <Form action="Salvar perfil" onSave={d => { if (!str(d, 'name')) return; const save = (avatar?: string) => { setData(s => ({ ...s, players: s.players.map((p, i) => i ? p : { ...p, name: str(d, 'name'), pos: str(d, 'pos'), bio: str(d, 'bio'), avatar: avatar || p.avatar }) })); done('Perfil atualizado.') }; const file = d.get('avatar') as File; if (file?.size && file.size <= 1_000_000) { const reader = new FileReader(); reader.onload = () => save(String(reader.result)); reader.onerror = () => save(); reader.readAsDataURL(file) } else if (file?.size) setToast('Escolha uma foto de até 1 MB.'); else save() }}><Input label="Nome" name="name" value={me.name}/><Select label="Posição" name="pos" value={me.pos} options={['Linha', 'Goleiro', 'Zagueiro', 'Atacante']}/><label className="grid gap-2">Sobre você<textarea name="bio" className={field} defaultValue={me.bio} rows={3} maxLength={300}/></label><label className="grid gap-2">Foto de perfil (até 1 MB)<input type="file" name="avatar" accept="image/*" className={field}/></label></Form>}
+    </Modal>}
+  </>
+}
+
+function RankRow({ p, i, score, label }: { p: Player; i: number; score: number; label: string }) {
+  return <div className="flex min-h-[57px] items-center gap-2.5 rounded-xl bg-base/55 px-2.5 py-2"><span className={`w-4 shrink-0 text-center font-display text-xl font-bold ${i === 0 ? 'text-acid' : 'text-muted'}`}>{i + 1}</span><Avatar player={p} size={33}/><div className="min-w-0 flex-1"><p className="truncate font-bold">{p.name}</p><p className="text-muted">{p.pos}</p></div><span className="shrink-0 text-right font-bold text-acid">{score} <span className="font-medium text-muted">{label}</span></span></div>
 }
