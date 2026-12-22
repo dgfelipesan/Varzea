@@ -25,9 +25,9 @@ type Glyph = keyof typeof paths
 function Icon({ name, size = 20 }: { name: Glyph; size?: number }) {
   return <svg aria-hidden="true" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={name === 'dots' ? 3 : 1.75} strokeLinecap="round" strokeLinejoin="round"><path d={paths[name]} /></svg>
 }
-const nav = [['Início', 'home'], ['Jogos', 'calendar'], ['Gols', 'ball'], ['Ranking', 'trophy'], ['Perfil', 'user'], ['Quadras', 'pin'], ['Encerrar partida', 'whistle']] as const
+const nav = [['Início', 'home'], ['Jogos', 'calendar'], ['Skills', 'video'], ['Ranking', 'trophy'], ['Perfil', 'user'], ['Quadras', 'pin'], ['Encerrar partida', 'whistle']] as const
 type View = typeof nav[number][0]
-type Player = { name: string; pos: string; goals: number; saves: number; tackles: number; sum: number; votes: number; clips: number; avatar?: string; bio?: string; cover?: string; theme?: string }
+type Player = { name: string; pos: string; goals: number; saves: number; tackles: number; sum: number; votes: number; clips: number; avatar?: string; bio?: string; cover?: string; theme?: string; private?: boolean }
 const players: Player[] = [
   { name: 'Você', pos: 'Linha', goals: 3, saves: 0, tackles: 4, sum: 7, votes: 2, clips: 0 },
   { name: 'Rafa Martins', pos: 'Goleiro', goals: 0, saves: 21, tackles: 0, sum: 23, votes: 5, clips: 0, avatar: '12' },
@@ -36,7 +36,7 @@ const players: Player[] = [
 ]
 type Place = { name: string; type: string; access: string }
 const places: Place[] = [{ name: 'Quadra da Praça Central', type: 'Quadra', access: 'Pública' }, { name: 'Arena Gol de Placa', type: 'Society', access: 'Privada' }, { name: 'Campo do Bairro', type: 'Campo', access: 'Pública' }]
-type Game = { place: number; date: string; line: number; bench: number; price: number; squad: Record<string, string> }
+type Game = { place: number; date: string; line: number; bench: number; price: number; squad: Record<string, string>; invites?: number[] }
 type Post = { id: number; by: number; text: string; likes: number; liked?: boolean; saved?: boolean; edited?: boolean; comments: string[]; shares: number; image?: string; video?: string; clip?: boolean; original?: number }
 const future = (days: number, hour: number) => { const d = new Date(); d.setDate(d.getDate() + days); d.setHours(hour, 0, 0, 0); return d.toISOString() }
 const seed = {
@@ -86,6 +86,37 @@ function readImage(file: FormDataEntryValue | null): Promise<string | undefined>
     reader.readAsDataURL(file)
   })
 }
+function localVideo(id: number, file?: File): Promise<Blob | undefined> {
+  return new Promise((resolve, reject) => {
+    const request = indexedDB.open('varzea-skills', 1)
+    request.onupgradeneeded = () => request.result.createObjectStore('videos')
+    request.onerror = () => reject(request.error)
+    request.onsuccess = () => {
+      const db = request.result
+      const tx = db.transaction('videos', file ? 'readwrite' : 'readonly')
+      const store = tx.objectStore('videos')
+      const op = file ? store.put(file, id) : store.get(id)
+      tx.oncomplete = () => { db.close(); resolve(file ? undefined : op.result) }
+      tx.onabort = () => { db.close(); reject(tx.error) }
+    }
+  })
+}
+function PostVideo({ post, skill = false }: { post: Post; skill?: boolean }) {
+  const [src, setSrc] = useState(post.video)
+  const [failed, setFailed] = useState(false)
+  const [loading, setLoading] = useState(!post.video)
+  useEffect(() => {
+    if (post.video) return
+    let active = true
+    let url: string | undefined
+    localVideo(post.original ?? post.id).then(blob => {
+      if (active && blob) { url = URL.createObjectURL(blob); setSrc(url) }
+    }).catch(() => {}).finally(() => { if (active) setLoading(false) })
+    return () => { active = false; if (url) URL.revokeObjectURL(url) }
+  }, [post.video, post.original, post.id])
+  if (!src || failed) return <p className={`p-4 text-center text-muted ${skill ? 'max-w-64' : ''}`}>{loading ? 'Carregando vídeo…' : failed ? 'Não foi possível reproduzir este vídeo.' : 'O vídeo não está disponível neste navegador.'}</p>
+  return <video aria-label={post.text} className={skill ? 'size-full object-contain' : 'max-h-96 w-full bg-black'} playsInline controls loop={skill} preload="metadata" src={src} onError={() => setFailed(true)}/>
+}
 function Modal({ title: heading, close, children }: { title: string; close: () => void; children: ReactNode }) {
   const ref = useRef<HTMLDialogElement>(null)
   useEffect(() => { ref.current?.showModal() }, [])
@@ -123,6 +154,7 @@ export default function App() {
   const [profileTab, setProfileTab] = useState('Publicações')
   const [postAction, setPostAction] = useState<number>()
   const [formError, setFormError] = useState('')
+  const [inviteGame, setInviteGame] = useState<number>()
   useEffect(() => { try { localStorage.setItem('varzea-social-v1', JSON.stringify({ ...data, posts: data.posts.map(p => ({ ...p, video: undefined, image: p.image?.startsWith('blob:') ? undefined : p.image })) })) } catch { /* browser storage may be unavailable */ } }, [data])
   useEffect(() => { if (!toast) return; const t = setTimeout(() => setToast(''), 3300); return () => clearTimeout(t) }, [toast])
   const go = (v: View) => { setView(v); setProfileId(0); setProfileTab('Publicações'); setQuery(''); setMobileSearch(false); setMenu(undefined); setComment(undefined); window.scrollTo({ top: 0 }) }
@@ -130,6 +162,10 @@ export default function App() {
   const me = data.players[0]
   const profile = data.players[profileId]
   const activePost = data.posts.find(p => p.id === postAction)
+  const activeGame = inviteGame === undefined ? undefined : data.games[inviteGame]
+  const invites = data.following.filter(id => data.players[id])
+  const publicPost = (p: Post) => !data.players[p.by].private && !data.players[data.posts.find(source => source.id === p.original)?.by ?? p.by].private
+  const inviteMessage = (game: Game, id: number) => `Oi, ${data.players[id].name.split(' ')[0]}! Bora jogar? Marquei uma partida na Várzea: ${data.places[game.place].name}, ${fmtDate(game.date)} às ${fmtTime(game.date)}. Me avisa se você consegue ir!`
   const follow = (id: number) => setData(s => ({ ...s, following: s.following.includes(id) ? s.following.filter(x => x !== id) : [...s.following, id] }))
   const upcoming = data.games.map((g, i) => ({ g, i })).sort((a, b) => a.g.date.localeCompare(b.g.date))
   const next = upcoming.find(({ g }) => new Date(g.date) > new Date())?.g
@@ -142,7 +178,7 @@ export default function App() {
     if (!str(d, 'name')) { setFormError('Informe seu nome.'); return }
     try {
       const [avatar, cover] = await Promise.all([readImage(d.get('avatar')), readImage(d.get('cover'))])
-      setData(s => ({ ...s, players: s.players.map((p, i) => i ? p : { ...p, name: str(d, 'name'), pos: str(d, 'pos'), bio: str(d, 'bio'), theme: str(d, 'theme'), avatar: avatar ?? p.avatar, cover: cover ?? (d.has('removeCover') ? undefined : p.cover) }) }))
+      setData(s => ({ ...s, players: s.players.map((p, i) => i ? p : { ...p, name: str(d, 'name'), pos: str(d, 'pos'), bio: str(d, 'bio'), theme: str(d, 'theme'), private: str(d, 'visibility') === 'Privado', avatar: avatar ?? p.avatar, cover: cover ?? (d.has('removeCover') ? undefined : p.cover) }) }))
       done('Perfil atualizado.')
     } catch (e) { setFormError(e instanceof Error ? e.message : 'Não foi possível salvar o perfil.') }
   }
@@ -157,19 +193,33 @@ export default function App() {
     const clip = modal === 'Vídeo'
     const text = str(d, 'text')
     if (!text) return
+    const id = Date.now()
     const url = file?.size ? URL.createObjectURL(file) : undefined
-    setData(s => ({ ...s, players: clip ? s.players.map((p, i) => i ? p : { ...p, clips: p.clips + 1 }) : s.players, posts: [{ id: Date.now(), by: 0, text, likes: 0, comments: [], shares: 0, clip, video: clip ? url : undefined, image: clip ? undefined : url }, ...s.posts] }))
+    if (clip && file?.size) localVideo(id, file).catch(() => setToast('Vídeo disponível só nesta sessão: não foi possível salvá-lo.'))
+    setData(s => ({ ...s, players: clip ? s.players.map((p, i) => i ? p : { ...p, clips: p.clips + 1 }) : s.players, posts: [{ id, by: 0, text, likes: 0, comments: [], shares: 0, clip, video: clip ? url : undefined, image: clip ? undefined : url }, ...s.posts] }))
     setFilter('Para você'); setQuery(''); done('Publicação adicionada.')
   }
+  const schedule = (d: FormData) => {
+    const date = new Date(str(d, 'date'))
+    if (!Number.isFinite(date.getTime()) || date <= new Date()) { setFormError('Escolha uma data futura.'); return }
+    const selected = invites.filter(id => d.getAll('invite').includes(String(id)))
+    const game: Game = { place: placeIndex, date: date.toISOString(), line: num(d, 'line'), bench: num(d, 'bench'), price: num(d, 'price'), squad: { 0: rules(data.places[placeIndex].type).roles[0] }, invites: selected }
+    setData(s => ({ ...s, games: [...s.games, game] }))
+    if (selected.length) { setInviteGame(data.games.length); setModal('Convites da partida') }
+    else done('Jogo marcado.')
+  }
   const search = <label className="flex min-h-11 w-full items-center gap-3 rounded-xl border border-edge bg-base px-3 text-muted"><Icon name="search" size={18}/><input aria-label="Buscar nesta página" className="min-w-0 flex-1 bg-transparent text-slate-100 placeholder:text-muted" type="search" value={query} onChange={e => setQuery(e.target.value)} placeholder="Buscar na Várzea..." /></label>
-  const visiblePosts = data.posts.filter(p => (view === 'Perfil' ? profileTab === 'Salvos' ? p.saved : p.by === profileId : view === 'Gols' ? p.clip : filter !== 'Seguindo' || p.by === 0 || data.following.includes(p.by)) && matches(`${data.players[p.by].name} ${p.text}`))
-  const showPosts = view === 'Início' || view === 'Gols' || (view === 'Perfil' && profileTab !== 'Pessoas')
-  const emptyPosts = query ? 'Nenhuma publicação encontrada.' : view === 'Gols' ? 'Nenhum gol publicado ainda. Envie o primeiro vídeo!' : view === 'Perfil' ? profileTab === 'Salvos' ? 'Salve publicações no feed para encontrá-las aqui.' : 'Nenhuma publicação neste perfil ainda.' : 'Siga jogadores na aba Pessoas do seu perfil para ver as publicações deles aqui.'
+  const visiblePosts = data.posts.filter(p => (view === 'Perfil'
+    ? profileTab === 'Salvos' ? p.saved && (p.by === 0 || publicPost(p)) : p.by === profileId && (profileId === 0 || publicPost(p))
+    : publicPost(p) && (filter !== 'Seguindo' || p.by === 0 || data.following.includes(p.by))) && matches(`${data.players[p.by].name} ${p.text}`))
+  const skills = data.posts.filter(p => p.clip && publicPost(p) && matches(`${data.players[p.by].name} ${p.text}`))
+  const showPosts = view === 'Início' || (view === 'Perfil' && profileTab !== 'Pessoas')
+  const emptyPosts = query ? 'Nenhuma publicação encontrada.' : view === 'Perfil' ? profileTab === 'Salvos' ? 'Salve publicações no feed para encontrá-las aqui.' : profileId !== 0 && profile.private ? 'As publicações deste perfil são privadas.' : 'Nenhuma publicação neste perfil ainda.' : 'Siga jogadores na aba Pessoas do seu perfil para ver as publicações deles aqui.'
   const message = (text: string) => <p className={`${card} p-5 text-muted`}>{text}</p>
   return <>
-    <header className="sticky top-0 z-20 border-b border-edge bg-panel">
-      <div className="mx-auto flex h-[72px] max-w-[1384px] items-center justify-between gap-4 px-4 sm:px-7">
-        <button className="flex min-h-11 shrink-0 items-center gap-2.5 text-left" onClick={() => go('Início')} aria-label="Várzea, início"><span className="grid size-10 place-items-center rounded-xl bg-acid text-ink"><Icon name="ball" size={24}/></span><span className="font-display text-[34px] leading-none font-extrabold italic tracking-wide">VÁRZEA<span className="text-acid">.</span></span></button>
+    <header className="sticky top-0 z-20 border-b border-edge bg-panel pt-[env(safe-area-inset-top)] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]">
+      <div className="mx-auto flex h-[72px] max-w-[1384px] items-center justify-between gap-1 px-3 min-[360px]:gap-4 min-[360px]:px-4 sm:px-7">
+        <button className="flex min-h-11 shrink-0 items-center gap-2 text-left" onClick={() => go('Início')} aria-label="Várzea, início"><span className="grid size-10 place-items-center rounded-xl bg-acid text-ink"><Icon name="ball" size={24}/></span><span className="font-display text-[28px] leading-none font-extrabold italic tracking-wide min-[360px]:text-[34px]">VÁRZEA<span className="text-acid">.</span></span></button>
         <div className="hidden w-[390px] md:block">{search}</div>
         <div className="flex items-center gap-2"><button className={`${iconButton} md:hidden`} aria-label="Buscar" aria-expanded={mobileSearch} onClick={() => setMobileSearch(v => !v)}><Icon name="search"/></button><button className={`${iconButton} border border-edge`} aria-label="Notificações" onClick={() => setModal('Notificações')}><Icon name="bell"/><span className="absolute right-2.5 top-2 size-2 rounded-full bg-acid"/></button><button className="ml-1 grid min-h-11 min-w-11 place-items-center" aria-label="Meu perfil" onClick={() => go('Perfil')}><Avatar player={me} size={34}/></button></div>
       </div>
@@ -186,12 +236,20 @@ export default function App() {
       </aside>
       <main className="min-w-0 space-y-4">
         {view === 'Início' ? <>
-          <div className="relative isolate overflow-hidden rounded-2xl border border-[#35482c] bg-linear-to-r from-[#1c2e24] to-[#18271d] px-5 py-6 sm:px-7 sm:py-7">
+          <section aria-label="Espaço publicitário" className="relative isolate overflow-hidden rounded-2xl border border-[#35482c] bg-linear-to-r from-[#1c2e24] to-[#18271d] px-5 py-6 sm:px-7 sm:py-7">
+            <div className="relative z-10 mb-3 flex justify-end"><span className="rounded-md border border-acid/30 bg-base/85 px-2 py-1 text-xs font-bold tracking-wider text-acid uppercase">Espaço publicitário</span></div>
             <Pitch/><div className="relative"><p className="mb-2 flex items-center gap-2 text-xs font-bold tracking-[.19em] text-acid uppercase"><span className="size-2 rounded-full bg-acid"/> A rede do futebol</p><h1 className="font-display text-[clamp(2.6rem,5vw,4rem)] leading-[.92] font-extrabold italic uppercase">O jogo não acaba<br/> <span className="text-acid">no apito.</span></h1><p className="mt-3 max-w-[340px] text-slate-200">O ponto de encontro de quem vive o futebol de várzea.</p></div>
-          </div>
+          </section>
           <div className="flex flex-wrap items-end justify-between gap-x-3 border-b border-edge"><h2 className="py-3 font-display text-3xl font-bold uppercase">Seu feed</h2><div className="flex gap-3" aria-label="Filtros do feed">{['Para você', 'Seguindo'].map(f => <button key={f} aria-pressed={filter === f} className={`min-h-12 border-b-2 px-1 font-semibold ${filter === f ? 'border-acid text-acid' : 'border-transparent text-muted hover:text-white'}`} onClick={() => setFilter(f)}>{f}</button>)}</div></div>
           <section aria-label="Criar publicação" className={`${card} p-3 sm:p-4`}><div className="flex items-center gap-3"><Avatar player={me}/><button className="min-h-11 flex-1 rounded-xl border border-edge bg-base px-3 text-left text-muted hover:border-muted" onClick={() => setModal('Publicar')}>O que rolou no jogo?</button></div><div className="mt-2.5 flex flex-wrap items-center justify-between gap-1 border-t border-edge pt-2"><div className="flex flex-wrap gap-1"><button className="flex min-h-11 items-center gap-2 rounded-lg px-2 text-muted hover:bg-raised hover:text-acid" onClick={() => setModal('Foto')}><Icon name="image" size={18}/> Foto</button><button className="flex min-h-11 items-center gap-2 rounded-lg px-2 text-muted hover:bg-raised hover:text-acid" onClick={() => setModal('Vídeo')}><Icon name="video" size={18}/> Vídeo</button></div><button className={primary} onClick={() => setModal('Publicar')}>Publicar <span className="hidden sm:inline"><Icon name="arrow" size={16}/></span></button></div></section>
-        </> : view !== 'Perfil' && <div className="flex flex-wrap items-center justify-between gap-3 py-2"><h1 className={title}>{view}</h1>{(['Jogos', 'Gols', 'Quadras'] as View[]).includes(view) && <button className={primary} onClick={() => { setPlaceIndex(0); setModal({ Jogos: 'Marcar jogo', Gols: 'Vídeo', Quadras: 'Cadastrar local' }[view as 'Jogos'|'Gols'|'Quadras']) }}><Icon name="plus" size={18}/>{{ Jogos: 'Marcar jogo', Gols: 'Publicar vídeo', Quadras: 'Cadastrar local' }[view as 'Jogos'|'Gols'|'Quadras']}</button>}</div>}
+        </> : view !== 'Perfil' && <div className="flex flex-wrap items-center justify-between gap-3 py-2"><h1 className={title}>{view}</h1>{(['Jogos', 'Skills', 'Quadras'] as View[]).includes(view) && <button className={primary} onClick={() => { setPlaceIndex(0); setFormError(''); setModal({ Jogos: 'Marcar jogo', Skills: 'Vídeo', Quadras: 'Cadastrar local' }[view as 'Jogos'|'Skills'|'Quadras']) }}><Icon name="plus" size={18}/>{{ Jogos: 'Marcar jogo', Skills: 'Publicar vídeo', Quadras: 'Cadastrar local' }[view as 'Jogos'|'Skills'|'Quadras']}</button>}</div>}
+        {view === 'Skills' && <>
+          <p className="text-muted">Dribles, gols e jogadas em vídeos curtos de perfis públicos.</p>
+          {me.private && message('Seu perfil é privado. Seus vídeos ficam no seu perfil e não aparecem em Skills.')}
+          {skills.length ? <section aria-label="Vídeos Skills" tabIndex={0} className="mx-auto grid max-h-[68dvh] w-full max-w-md snap-y snap-mandatory gap-3 overflow-y-auto overscroll-contain rounded-2xl">
+            {skills.map(p => <SkillCard key={p.id} post={p} player={data.players[p.by]} open={() => openProfile(p.by)} like={() => patchPost(p.id, x => ({ ...x, liked: !x.liked, likes: x.likes + (x.liked ? -1 : 1) }))} share={() => { setFormError(''); openPostAction(p.id, 'Compartilhar publicação') }}/>)}
+          </section> : <section className={`${card} mx-auto grid min-h-72 w-full max-w-md place-content-center justify-items-center gap-3 bg-linear-to-br from-[#1c2e24] to-panel p-6 text-center`}><span className="grid size-14 place-items-center rounded-2xl bg-acid/12 text-acid"><Icon name="video" size={26}/></span><h2 className="font-display text-3xl font-bold uppercase">{query ? 'Nenhum vídeo encontrado' : 'A primeira jogada é sua'}</h2><p className="text-muted">{query ? 'Tente buscar por outro jogador ou legenda.' : 'Publique um vídeo com perfil público para ele aparecer aqui.'}</p></section>}
+        </>}
         {view === 'Perfil' && <>
           {profileId !== 0 && <button className={secondary} onClick={() => { openProfile(0); setProfileTab('Pessoas') }}>Ver comunidade</button>}
           <section className={`${card} overflow-hidden`}>
@@ -200,7 +258,7 @@ export default function App() {
               <div className="flex flex-wrap items-end justify-between gap-3"><Avatar key={profile.avatar} player={profile} size={72}/>
                 {profileId === 0 ? <button className={secondary} onClick={() => { setFormError(''); setModal('Editar perfil') }}><Icon name="image" size={17}/> Editar perfil</button> : <button className={data.following.includes(profileId) ? secondary : primary} aria-pressed={data.following.includes(profileId)} onClick={() => follow(profileId)}>{data.following.includes(profileId) ? 'Seguindo' : 'Seguir jogador'}</button>}
               </div>
-              <div><h1 className={`${title} break-words`}>{profile.name}</h1><p className="mt-2 text-muted">{profile.pos} · Nota {rating(profile).toFixed(1)}{profileId === 0 && ` · Seguindo ${data.following.length}`}</p>{profile.bio && <p className="mt-3 break-words">{profile.bio}</p>}</div>
+              <div><h1 className={`${title} break-words`}>{profile.name}</h1><p className="mt-2 text-muted">{profile.private ? 'Perfil privado' : 'Perfil público'} · {profile.pos} · Nota {rating(profile).toFixed(1)}{profileId === 0 && ` · Seguindo ${data.following.length}`}</p>{profile.bio && (!profile.private || profileId === 0) && <p className="mt-3 break-words">{profile.bio}</p>}</div>
               <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">{[[profile.goals, 'Gols'], [profile.saves, 'Defesas'], [profile.tackles, 'Desarmes'], [points(profile), 'Pontos']].map(([value, label]) => <div className="rounded-xl border border-edge bg-base px-3 py-2" key={label}><b className="font-display text-2xl text-acid">{value}</b><p className="text-muted">{label}</p></div>)}</div>
             </div>
           </section>
@@ -215,17 +273,18 @@ export default function App() {
           {menu === p.id && <div className="flex flex-wrap justify-end gap-2 px-4 pt-2"><button className={secondary} onClick={() => { setMenu(undefined); openProfile(p.by) }}>Ver perfil</button>{p.by === 0 && <><button className={secondary} onClick={() => openPostAction(p.id, 'Editar publicação')}>Editar</button><button className={`${secondary} text-red-300`} onClick={() => openPostAction(p.id, 'Excluir publicação')}>Excluir</button></>}</div>}
           <p className="break-words px-4 py-3 leading-relaxed text-slate-200">{p.text}</p>
           {p.image && (galleryErrors.includes(p.id) ? <div className="grid aspect-video place-items-center bg-raised text-muted"><span>Imagem indisponível</span></div> : <div className="relative"><img src={p.image} alt={p.id === 1 ? 'Jogadores em campo sob refletores à noite' : 'Foto da publicação'} className="aspect-[2/1] w-full object-cover object-[center_53%]" onError={() => setGalleryErrors(old => [...old, p.id])}/>{p.id === 1 && <span className="absolute left-4 top-4 flex items-center gap-1.5 rounded-md bg-acid px-2 py-1 text-xs font-extrabold tracking-wider text-ink uppercase"><Icon name="bolt" size={13}/> Da comunidade</span>}</div>)}
-          {p.clip && (p.video ? <video controls src={p.video} className="max-h-96 w-full bg-black" /> : <p className="mx-4 rounded-xl bg-base p-3 text-muted">O arquivo de vídeo só fica disponível na sessão em que foi publicado.</p>)}
+          {p.clip && <PostVideo post={p}/>}
           <div className="flex items-center gap-1 border-t border-edge px-3 py-1 sm:gap-4">
             <button className={`flex min-h-11 min-w-11 items-center justify-center gap-2 rounded-lg px-2 ${p.liked ? 'text-acid' : 'text-muted hover:text-acid'}`} aria-label={`${p.liked ? 'Descurtir' : 'Curtir'}, ${p.likes} curtidas`} aria-pressed={!!p.liked} onClick={() => patchPost(p.id, x => ({ ...x, liked: !x.liked, likes: x.likes + (x.liked ? -1 : 1) }))}><Icon name="heart" size={18}/>{p.likes}</button>
             <button className="flex min-h-11 min-w-11 items-center justify-center gap-2 rounded-lg px-2 text-muted hover:text-acid" aria-label={`Comentários, ${p.comments.length}`} aria-expanded={comment === p.id} onClick={() => setComment(comment === p.id ? undefined : p.id)}><Icon name="chat" size={18}/>{p.comments.length}</button>
-            <button className="flex min-h-11 min-w-11 items-center justify-center gap-2 rounded-lg px-2 text-muted hover:text-acid" aria-label={`Compartilhar, ${p.shares} compartilhamentos`} onClick={() => { setFormError(''); openPostAction(p.id, 'Compartilhar publicação') }}><Icon name="share" size={18}/>{p.shares}</button>
+            {publicPost(p) && <button className="flex min-h-11 min-w-11 items-center justify-center gap-2 rounded-lg px-2 text-muted hover:text-acid" aria-label={`Compartilhar, ${p.shares} compartilhamentos`} onClick={() => { setFormError(''); openPostAction(p.id, 'Compartilhar publicação') }}><Icon name="share" size={18}/>{p.shares}</button>}
             <button className={`${iconButton} ml-auto ${p.saved ? '!text-acid' : ''}`} aria-pressed={!!p.saved} aria-label={p.saved ? 'Remover dos salvos' : 'Salvar publicação'} onClick={() => { patchPost(p.id, x => ({ ...x, saved: !x.saved })); setToast(p.saved ? 'Removido dos salvos.' : 'Salvo no seu perfil.') }}><Icon name="bookmark" size={19}/></button>
           </div>
           {comment === p.id && <div className="grid gap-2 border-t border-edge p-4">{p.comments.map((c, i) => <p className="break-words text-muted" key={i}>{c}</p>)}<form className="flex gap-2" onSubmit={e => { e.preventDefault(); const text = str(new FormData(e.currentTarget), 'comment'); if (text) patchPost(p.id, x => ({ ...x, comments: [...x.comments, `${me.name}: ${text}`] })); e.currentTarget.reset() }}><input autoFocus name="comment" aria-label="Seu comentário" placeholder="Escreva um comentário" required className={field}/><button className={primary} aria-label="Enviar comentário"><Icon name="arrow" size={18}/></button></form></div>}
         </article>) : message(emptyPosts))}
         {view === 'Jogos' && <>
           <div className="flex flex-wrap gap-2"><button className={secondary} onClick={() => go('Quadras')}><Icon name="pin" size={17}/> Quadras e campos</button><button className={secondary} onClick={() => go('Encerrar partida')}><Icon name="whistle" size={17}/> Encerrar partida</button></div>
+          {upcoming.some(({ g }) => !!g.invites?.length && matches(data.places[g.place].name)) && <section className={`${card} grid gap-2 p-4`}><h2 className="font-display text-2xl font-bold uppercase">Convites preparados</h2>{upcoming.filter(({ g }) => !!g.invites?.length && matches(data.places[g.place].name)).map(({ g, i }) => <button key={i} className={`${secondary} justify-start text-left`} onClick={() => { setInviteGame(i); setModal('Convites da partida') }}><Icon name="share" size={16}/>{data.places[g.place].name} · {fmtDate(g.date)}</button>)}</section>}
           {upcoming.filter(({ g }) => matches(data.places[g.place].name)).map(({ g, i }) => {
             const venue = data.places[g.place]
             const roster = Object.entries(g.squad)
@@ -252,7 +311,7 @@ export default function App() {
     <nav aria-label="Navegação mobile" className="fixed inset-x-0 bottom-0 z-20 grid grid-cols-5 border-t border-edge bg-panel px-1 pt-1 pb-[max(.35rem,env(safe-area-inset-bottom))] lg:hidden">{nav.slice(0, 5).map(([name, glyph]) => <button className={`grid min-h-14 place-content-center justify-items-center gap-1 rounded-lg font-semibold ${view === name ? 'bg-acid/12 text-acid' : 'text-muted hover:text-white'}`} key={name} aria-current={view === name ? 'page' : undefined} onClick={() => go(name)}><Icon name={glyph} size={19}/>{name}</button>)}</nav>
     {toast && <div role="status" className="fixed right-4 bottom-20 z-30 flex max-w-[calc(100%-2rem)] items-center gap-2 rounded-xl border border-acid/40 bg-panel px-4 py-3 text-acid shadow-xl lg:bottom-6"><Icon name="check"/>{toast}</div>}
     {modal && <Modal key={modal} title={modal === 'Vídeo' ? 'Publicar vídeo' : modal === 'Foto' ? 'Publicar foto' : modal === 'Publicar' ? 'Nova publicação' : modal} close={() => setModal('')}>
-      {['Publicar', 'Foto', 'Vídeo'].includes(modal) && <Form action={modal === 'Vídeo' ? 'Publicar vídeo (+5 pontos)' : 'Publicar'} onSave={publish}><label className="grid gap-2">Texto da publicação<textarea autoFocus name="text" className={field} required maxLength={1000} rows={4} placeholder="O que rolou no jogo?" /></label>{modal !== 'Publicar' && <><label className="grid gap-2">Arquivo<input required name="media" className={field} type="file" accept={modal === 'Vídeo' ? 'video/*' : 'image/*'}/></label><p className="text-muted">O arquivo fica disponível até recarregar a página.</p></>}</Form>}
+      {['Publicar', 'Foto', 'Vídeo'].includes(modal) && <Form action={modal === 'Vídeo' ? 'Publicar vídeo (+5 pontos)' : 'Publicar'} onSave={publish}><label className="grid gap-2">Texto da publicação<textarea autoFocus name="text" className={field} required maxLength={1000} rows={4} placeholder="O que rolou no jogo?" /></label>{modal !== 'Publicar' && <><label className="grid gap-2">Arquivo<input required name="media" className={field} type="file" accept={modal === 'Vídeo' ? 'video/*' : 'image/*'}/></label><p className="text-muted">{modal === 'Vídeo' ? 'O vídeo é salvo neste navegador. Só perfis públicos aparecem em Skills.' : 'A foto fica disponível até recarregar a página.'}</p></>}</Form>}
       {modal === 'Notificações' && <p className="text-muted">{next ? `Próximo jogo: ${data.places[next.place].name}, ${fmtDate(next.date)} às ${fmtTime(next.date)}.` : 'Nenhuma novidade por aqui.'}</p>}
       {modal === 'Compartilhar publicação' && activePost && <div className="grid gap-3">
         <p className="text-muted">Republique no feed local ou envie o texto. Fotos, vídeos e comentários locais não acompanham o envio.</p>
@@ -265,10 +324,27 @@ export default function App() {
       {modal === 'Editar publicação' && activePost?.by === 0 && <Form action="Salvar alterações" onSave={d => { const text = str(d, 'text'); if (!text) return; patchPost(activePost.id, p => ({ ...p, text, edited: true })); done('Publicação atualizada.') }}><label className="grid gap-2">Texto<textarea name="text" required maxLength={1000} defaultValue={activePost.text} rows={4} className={field}/></label></Form>}
       {modal === 'Excluir publicação' && activePost?.by === 0 && <div className="grid gap-3"><p>Esta publicação será removida do perfil, do feed e dos salvos deste navegador.</p><div className="flex flex-wrap justify-end gap-2"><button className={secondary} onClick={() => setModal('')}>Cancelar</button><button className={`${secondary} text-red-300`} onClick={() => { setData(s => ({ ...s, players: activePost.clip && !activePost.original ? s.players.map((p, i) => i ? p : { ...p, clips: Math.max(0, p.clips - 1) }) : s.players, posts: s.posts.filter(p => p.id !== activePost.id) })); done('Publicação excluída.') }}>Excluir publicação</button></div></div>}
       {modal === 'Cadastrar local' && <Form action="Cadastrar local" onSave={d => { if (!str(d, 'name')) return; setData(s => ({ ...s, places: [...s.places, { name: str(d, 'name'), type: str(d, 'type'), access: str(d, 'access') }] })); done('Local cadastrado.') }}><Input label="Nome e bairro" name="name"/><Select label="Tipo" name="type" options={['Quadra', 'Society', 'Campo']}/><Select label="Acesso" name="access" options={['Pública', 'Privada']}/></Form>}
-      {modal === 'Marcar jogo' && <Form action="Marcar jogo" onSave={d => { const date = new Date(str(d, 'date')); if (!Number.isFinite(date.getTime()) || date <= new Date()) { setToast('Escolha uma data futura.'); return } setData(s => ({ ...s, games: [...s.games, { place: placeIndex, date: date.toISOString(), line: num(d, 'line'), bench: num(d, 'bench'), price: num(d, 'price'), squad: { 0: rules(s.places[placeIndex].type).roles[0] } }] })); done('Jogo marcado.') }}><label className="grid gap-1.5">Local<select className={field} value={placeIndex} onChange={e => setPlaceIndex(+e.target.value)}>{data.places.map((p, i) => <option key={i} value={i}>{p.name}</option>)}</select></label><Input label="Data e horário" name="date" type="datetime-local"/><div key={placeIndex} className="grid grid-cols-2 gap-2"><Input label="Jogadores na linha" name="line" type="number" min={1} value={rules(data.places[placeIndex].type).line}/><Input label="Reservas" name="bench" type="number" min={0} value={rules(data.places[placeIndex].type).bench}/></div>{data.places[placeIndex].access === 'Privada' && <Input label="Valor total (R$)" name="price" type="number" min={0} step="0.01"/>}</Form>}
+      {modal === 'Marcar jogo' && <Form action="Marcar jogo" onSave={schedule}>
+        <label className="grid gap-1.5">Local<select className={field} value={placeIndex} onChange={e => setPlaceIndex(+e.target.value)}>{data.places.map((p, i) => <option key={i} value={i}>{p.name}</option>)}</select></label>
+        <Input label="Data e horário" name="date" type="datetime-local"/>
+        <div key={placeIndex} className="grid grid-cols-2 gap-2"><Input label="Jogadores na linha" name="line" type="number" min={1} value={rules(data.places[placeIndex].type).line}/><Input label="Reservas" name="bench" type="number" min={0} value={rules(data.places[placeIndex].type).bench}/></div>
+        {data.places[placeIndex].access === 'Privada' && <Input label="Valor total (R$)" name="price" type="number" min={0} step="0.01"/>}
+        <fieldset className="grid gap-1 rounded-xl border border-edge p-3"><legend className="px-2 font-bold">Convidar conexões</legend>
+          <p className="text-muted">{invites.length ? 'Selecione quem você quer convidar. Depois de marcar, envie pelo WhatsApp.' : 'Siga jogadores na aba Pessoas do seu perfil para selecioná-los aqui.'}</p>
+          {invites.map(id => <label key={id} className="flex min-h-11 items-center gap-3"><input type="checkbox" name="invite" value={id} className="size-5 shrink-0 accent-acid"/><Avatar player={data.players[id]} size={30}/><span>{data.players[id].name}</span></label>)}
+          {!invites.length && <button type="button" className={`${secondary} mt-2 justify-self-start`} onClick={() => { setModal(''); go('Perfil'); setProfileTab('Pessoas') }}>Encontrar jogadores</button>}
+        </fieldset>
+        {formError && <p role="alert" className="text-red-300">{formError}</p>}
+      </Form>}
+      {modal === 'Convites da partida' && activeGame && <div className="grid gap-3">
+        <p className="text-muted">{data.places[activeGame.place].name} · {fmtDate(activeGame.date)} às {fmtTime(activeGame.date)}. Escolha o destinatário no WhatsApp para concluir o envio.</p>
+        {activeGame.invites?.map(id => <div key={id} className="flex flex-wrap items-center gap-2 rounded-xl border border-edge p-2"><Avatar player={data.players[id]} size={32}/><b className="flex-1">{data.players[id].name}</b><a className={secondary} target="_blank" rel="noopener noreferrer" href={`https://wa.me/?text=${encodeURIComponent(inviteMessage(activeGame, id))}`}>Abrir WhatsApp</a></div>)}
+      </div>}
       {modal === 'Editar perfil' && <Form action="Salvar perfil" onSave={editProfile}>
         <Input label="Nome" name="name" value={me.name}/>
         <Select label="Posição" name="pos" value={me.pos} options={['Linha', 'Goleiro', 'Zagueiro', 'Atacante']}/>
+        <Select label="Visibilidade do perfil" name="visibility" value={me.private ? 'Privado' : 'Público'} options={['Público', 'Privado']}/>
+        <p className="text-muted">No modo privado, suas publicações ficam fora do feed e de Skills. Você continua vendo tudo no seu perfil.</p>
         <label className="grid gap-2">Sobre você<textarea name="bio" className={field} defaultValue={me.bio} rows={3} maxLength={300}/></label>
         <label className="grid gap-2">Foto de perfil (até 1 MB)<input type="file" name="avatar" accept="image/*" className={field}/></label>
         <Select label="Tema de fundo" name="theme" options={Object.keys(coverThemes)} value={me.theme || 'Campo'}/>
@@ -278,6 +354,19 @@ export default function App() {
       </Form>}
     </Modal>}
   </>
+}
+
+function SkillCard({ post, player, open, like, share }: { post: Post; player: Player; open: () => void; like: () => void; share: () => void }) {
+  return <article className={`${card} snap-start overflow-hidden`}>
+    <div className="relative grid h-[clamp(230px,47dvh,480px)] place-items-center bg-black">
+      <PostVideo post={post} skill/>
+    </div>
+    <div className="grid gap-2 px-3 pt-2 pb-3">
+      <button className="flex min-h-11 items-center gap-2 justify-self-start text-left font-bold hover:text-acid" onClick={open}><Avatar player={player} size={32}/>{player.name}</button>
+      <p className="line-clamp-2 break-words">{post.text}</p>
+      <div className="flex flex-wrap gap-2"><button className={`${secondary} ${post.liked ? 'text-acid' : ''}`} aria-pressed={!!post.liked} onClick={like}><Icon name="heart" size={17}/>{post.liked ? 'Curtido' : 'Curtir'} · {post.likes}</button><button className={secondary} onClick={share}><Icon name="share" size={17}/> Compartilhar</button></div>
+    </div>
+  </article>
 }
 
 function RankRow({ p, i, score, label }: { p: Player; i: number; score: number; label: string }) {
