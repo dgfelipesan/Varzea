@@ -1,1 +1,10 @@
-{}
+{
+  "description": "Rede social com design moderno e experiência otimizada para dispositivos móveis, facilitando a conexão e o compartilhamento entre pessoas.",
+  "robots": {
+    "index": false
+  },
+  "accessibility": {
+    "addBypassLinks": false,
+    "ignoreReducedMotion": false
+  }
+}
