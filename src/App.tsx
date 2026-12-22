@@ -37,14 +37,32 @@ const players: Player[] = [
 type Place = { name: string; type: string; access: string }
 const places: Place[] = [{ name: 'Quadra da Praça Central', type: 'Quadra', access: 'Pública' }, { name: 'Arena Gol de Placa', type: 'Society', access: 'Privada' }, { name: 'Campo do Bairro', type: 'Campo', access: 'Pública' }]
 type Game = { place: number; date: string; line: number; bench: number; price: number; squad: Record<string, string>; invites?: number[] }
-type Post = { id: number; by: number; text: string; likes: number; liked?: boolean; saved?: boolean; edited?: boolean; comments: string[]; shares: number; image?: string; video?: string; clip?: boolean; original?: number }
+const rankScopes = ['Global', 'Nacional', 'Estadual', 'Municipal'] as const
+const skillCategories = ['Gol', 'Desarme', 'Defesa', 'Assistência', 'Drible', 'Passe', 'Outro'] as const
+const geography = [['country', 'País'], ['state', 'Estado / região'], ['city', 'Cidade']] as const
+type RankScope = typeof rankScopes[number]
+type Entry = { category: typeof skillCategories[number]; scope: RankScope; region: string[] }
+type Post = { id: number; by: number; text: string; likes: number; liked?: boolean; saved?: boolean; edited?: boolean; comments: string[]; shares: number; image?: string; video?: string; clip?: boolean; original?: number; entry?: Entry }
 const future = (days: number, hour: number) => { const d = new Date(); d.setDate(d.getDate() + days); d.setHours(hour, 0, 0, 0); return d.toISOString() }
 const seed = {
   players, places, following: [] as number[],
   games: [{ place: 1, date: future(3, 20), line: 12, bench: 4, price: 180, squad: { 1: 'Goleiro', 2: 'Zagueiro', 3: 'Atacante' } }, { place: 0, date: future(6, 9), line: 8, bench: 3, price: 0, squad: { 3: 'Pivô' } }] as Game[],
   posts: [{ id: 1, by: 1, text: 'Noite de futebol na várzea. Fechei o gol hoje! Quem topa a revanche no próximo jogo?', likes: 24, comments: ['Bia Santos: Tô dentro!', 'Léo Oliveira: Já quero a revanche.'], shares: 3, image: '/varzea-field.jpg' }, { id: 2, by: 2, text: 'Às vezes o melhor lance da partida é aquele desarme que ninguém filmou.', likes: 12, comments: [], shares: 0 }] as Post[],
 }
-const points = (p: Player) => p.goals * 10 + p.saves * 3 + p.tackles * 2 + p.clips * 5
+const likesPerPoint = 100
+const skillPoints = (p: Post) => Math.floor(p.likes / likesPerPoint)
+const regionKey = (region: string[]) => JSON.stringify(region.map(part => part.toLocaleLowerCase('pt-BR').normalize('NFD').replace(/\p{Diacritic}/gu, '').replace(/\s+/g, ' ').trim()))
+function rankRows(posts: Post[]) {
+  const byPlayer = new Map<number, { id: number; score: number; likes: number; videos: number }>()
+  for (const p of posts) {
+    const row = byPlayer.get(p.by) ?? { id: p.by, score: 0, likes: 0, videos: 0 }
+    row.score += skillPoints(p)
+    row.likes += p.likes
+    row.videos++
+    byPlayer.set(p.by, row)
+  }
+  return [...byPlayer.values()].sort((a, b) => b.score - a.score || b.likes - a.likes || a.id - b.id)
+}
 const rating = (p: Player) => p.votes ? p.sum / p.votes : 0
 const fmtDate = (date: string) => new Date(date).toLocaleDateString('pt-BR', { weekday: 'short', day: '2-digit', month: 'short' })
 const fmtTime = (date: string) => new Date(date).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })
@@ -131,6 +149,16 @@ function Input({ label, name, type = 'text', value, min, step, required = true }
 function Select({ label, name, options, value, change }: { label: string; name: string; options: string[]; value?: string; change?: (s: string) => void }) {
   return <label className="grid gap-1.5 font-medium">{label}<select className={field} name={name} defaultValue={value} onChange={e => change?.(e.target.value)}>{options.map(o => <option key={o}>{o}</option>)}</select></label>
 }
+function SkillEntryFields() {
+  const [scope, setScope] = useState('')
+  return <fieldset className="grid gap-3 rounded-xl border border-edge p-3">
+    <legend className="px-2 font-bold">Inscrição no ranking</legend>
+    <label className="grid gap-1.5">Categoria da jogada<select required name="category" defaultValue="" className={field}><option value="" disabled>Selecione uma categoria</option>{skillCategories.map(c => <option key={c}>{c}</option>)}</select></label>
+    <label className="grid gap-1.5">Ranking do vídeo<select required name="scope" value={scope} onChange={e => setScope(e.target.value)} className={field}><option value="" disabled>Selecione um ranking</option>{rankScopes.map((s, i) => <option key={s} value={s}>{s}{i > 0 && ` · por ${['', 'país', 'estado', 'cidade'][i]}`}</option>)}</select></label>
+    {geography.slice(0, Math.max(0, rankScopes.indexOf(scope as RankScope))).map(([name, label]) => <Input key={name} name={name} label={label}/>)}
+    <p className="text-muted">Cada vídeo disputa apenas o ranking escolhido e ganha 1 ponto a cada 100 curtidas.</p>
+  </fieldset>
+}
 const str = (d: FormData, k: string) => String(d.get(k) ?? '').trim()
 const num = (d: FormData, k: string) => Number(d.get(k)) || 0
 const rules = (type: string) => type === 'Campo' ? { line: 20, bench: 6, roles: ['Zagueiro', 'Lateral', 'Meio-campo', 'Atacante'] } : type === 'Society' ? { line: 12, bench: 4, roles: ['Zagueiro', 'Ala', 'Atacante'] } : { line: 8, bench: 3, roles: ['Fixo', 'Ala', 'Pivô'] }
@@ -144,7 +172,9 @@ export default function App() {
   const [comment, setComment] = useState<number>()
   const [menu, setMenu] = useState<number>()
   const [toast, setToast] = useState('')
-  const [metric, setMetric] = useState('Pontos')
+  const [rankScope, setRankScope] = useState<RankScope>('Global')
+  const [rankRegion, setRankRegion] = useState('')
+  const [rankCategory, setRankCategory] = useState('Todas')
   const [placeIndex, setPlaceIndex] = useState(0)
   const [galleryErrors, setGalleryErrors] = useState<number[]>([])
   const [joinChoice, setJoinChoice] = useState<Record<string, string>>({})
@@ -170,10 +200,15 @@ export default function App() {
   const upcoming = data.games.map((g, i) => ({ g, i })).sort((a, b) => a.g.date.localeCompare(b.g.date))
   const next = upcoming.find(({ g }) => new Date(g.date) > new Date())?.g
   const matches = (s: string) => s.toLocaleLowerCase('pt-BR').normalize('NFD').replace(/\p{Diacritic}/gu, '').includes(query.toLocaleLowerCase('pt-BR').normalize('NFD').replace(/\p{Diacritic}/gu, '').trim())
-  const valueOf = (p: Player, mode: string) => mode === 'Gols' ? p.goals : mode === 'Defesas' ? p.saves : mode === 'Desarmes' ? p.tackles : mode === 'Estrelas' ? +rating(p).toFixed(1) : points(p)
-  const ranked = (mode: string) => [...data.players].sort((a, b) => valueOf(b, mode) - valueOf(a, mode))
+  const competitors = data.posts.filter(p => p.clip && !p.original && p.entry && publicPost(p))
+  const scoped = competitors.filter(p => p.entry?.scope === rankScope)
+  const regions = [...new Map(scoped.flatMap(p => p.entry?.region.length ? [[regionKey(p.entry.region), p.entry.region.join(' · ')] as const] : [])).entries()].sort((a, b) => a[1].localeCompare(b[1], 'pt-BR'))
+  const region = regions.some(([key]) => key === rankRegion) ? rankRegion : regions[0]?.[0] ?? ''
+  const leaderboard = rankRows(scoped.filter(p => (rankScope === 'Global' || regionKey(p.entry!.region) === region) && (rankCategory === 'Todas' || p.entry?.category === rankCategory)))
+  const globalLeaders = rankRows(competitors.filter(p => p.entry?.scope === 'Global'))
+  const playerPoints = (id: number) => competitors.filter(p => p.by === id).reduce((sum, p) => sum + skillPoints(p), 0)
   const patchPost = (id: number, fn: (p: Post) => Post) => setData(d => ({ ...d, posts: d.posts.map(p => p.id === id ? fn(p) : p) }))
-  const done = (message: string) => { setModal(''); setToast(message) }
+  const done = (message: string) => { setFormError(''); setModal(''); setToast(message) }
   const editProfile = async (d: FormData) => {
     if (!str(d, 'name')) { setFormError('Informe seu nome.'); return }
     try {
@@ -192,11 +227,23 @@ export default function App() {
     const file = d.get('media') as File | null
     const clip = modal === 'Vídeo'
     const text = str(d, 'text')
-    if (!text) return
+    if (!text) { setFormError('Escreva uma legenda para a publicação.'); return }
+    let entry: Entry | undefined
+    if (clip) {
+      const category = str(d, 'category') as Entry['category']
+      const scope = str(d, 'scope') as RankScope
+      const level = rankScopes.indexOf(scope)
+      const region = geography.slice(0, Math.max(0, level)).map(([key]) => str(d, key))
+      if (!file?.size || !skillCategories.includes(category) || level < 0 || region.some(part => !part)) {
+        setFormError('Selecione o vídeo, a categoria, o ranking e preencha a região, quando aplicável.')
+        return
+      }
+      entry = { category, scope, region }
+    }
     const id = Date.now()
     const url = file?.size ? URL.createObjectURL(file) : undefined
     if (clip && file?.size) localVideo(id, file).catch(() => setToast('Vídeo disponível só nesta sessão: não foi possível salvá-lo.'))
-    setData(s => ({ ...s, players: clip ? s.players.map((p, i) => i ? p : { ...p, clips: p.clips + 1 }) : s.players, posts: [{ id, by: 0, text, likes: 0, comments: [], shares: 0, clip, video: clip ? url : undefined, image: clip ? undefined : url }, ...s.posts] }))
+    setData(s => ({ ...s, players: clip ? s.players.map((p, i) => i ? p : { ...p, clips: p.clips + 1 }) : s.players, posts: [{ id, by: 0, text, likes: 0, comments: [], shares: 0, clip, entry, video: clip ? url : undefined, image: clip ? undefined : url }, ...s.posts] }))
     setFilter('Para você'); setQuery(''); done('Publicação adicionada.')
   }
   const schedule = (d: FormData) => {
@@ -228,7 +275,7 @@ export default function App() {
     <div className="mx-auto grid max-w-[1384px] gap-5 px-4 pt-5 pb-28 sm:px-7 lg:grid-cols-[208px_minmax(0,1fr)] lg:gap-6 lg:pt-7 min-[1180px]:grid-cols-[216px_minmax(0,1fr)_300px] xl:gap-7">
       <aside className="hidden lg:block">
         <div className="sticky top-24 grid gap-5">
-          <div className={`${card} flex items-center gap-3 p-3`}><Avatar player={me}/><div className="min-w-0"><p className="truncate font-bold">{me.name}</p><p className="text-muted">{points(me)} pontos</p></div></div>
+          <div className={`${card} flex items-center gap-3 p-3`}><Avatar player={me}/><div className="min-w-0"><p className="truncate font-bold">{me.name}</p><p className="text-muted">{playerPoints(0)} pontos Skills</p></div></div>
           <nav aria-label="Navegação principal" className="grid gap-1"><p className="px-3 pb-1 text-xs font-bold tracking-[.18em] text-muted uppercase">Comunidade</p>{nav.map(([name, glyph], i) => <button key={name} aria-current={view === name ? 'page' : undefined} className={`flex min-h-11 items-center gap-3 rounded-xl px-3 text-left font-semibold ${i === 5 ? 'mt-3' : ''} ${view === name ? 'bg-acid/12 text-acid ring-1 ring-inset ring-acid/25' : 'text-muted hover:bg-panel hover:text-white'}`} onClick={() => go(name)}><Icon name={glyph}/>{name}</button>)}</nav>
           <button className={primary} onClick={() => setModal('Publicar')}><Icon name="plus"/> Nova publicação</button>
           <p className="px-2 leading-relaxed text-muted">Protótipo local · Várzea</p>
@@ -259,7 +306,7 @@ export default function App() {
                 {profileId === 0 ? <button className={secondary} onClick={() => { setFormError(''); setModal('Editar perfil') }}><Icon name="image" size={17}/> Editar perfil</button> : <button className={data.following.includes(profileId) ? secondary : primary} aria-pressed={data.following.includes(profileId)} onClick={() => follow(profileId)}>{data.following.includes(profileId) ? 'Seguindo' : 'Seguir jogador'}</button>}
               </div>
               <div><h1 className={`${title} break-words`}>{profile.name}</h1><p className="mt-2 text-muted">{profile.private ? 'Perfil privado' : 'Perfil público'} · {profile.pos} · Nota {rating(profile).toFixed(1)}{profileId === 0 && ` · Seguindo ${data.following.length}`}</p>{profile.bio && (!profile.private || profileId === 0) && <p className="mt-3 break-words">{profile.bio}</p>}</div>
-              <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">{[[profile.goals, 'Gols'], [profile.saves, 'Defesas'], [profile.tackles, 'Desarmes'], [points(profile), 'Pontos']].map(([value, label]) => <div className="rounded-xl border border-edge bg-base px-3 py-2" key={label}><b className="font-display text-2xl text-acid">{value}</b><p className="text-muted">{label}</p></div>)}</div>
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">{[[profile.goals, 'Gols'], [profile.saves, 'Defesas'], [profile.tackles, 'Desarmes'], [playerPoints(profileId), 'Pontos Skills']].map(([value, label]) => <div className="rounded-xl border border-edge bg-base px-3 py-2" key={label}><b className="font-display text-2xl text-acid">{value}</b><p className="text-muted">{label}</p></div>)}</div>
             </div>
           </section>
           <div className="flex flex-wrap gap-2 border-b border-edge" aria-label="Conteúdo do perfil">{(profileId === 0 ? ['Publicações', 'Salvos', 'Pessoas'] : ['Publicações']).map(t => <button key={t} className={`flex min-h-11 items-center gap-2 border-b-2 px-2 font-semibold ${profileTab === t ? 'border-acid text-acid' : 'border-transparent text-muted'}`} aria-pressed={profileTab === t} onClick={() => { setProfileTab(t); setQuery('') }}>{t}{t === 'Salvos' && <Icon name="bookmark" size={16}/>}</button>)}</div>
@@ -273,7 +320,7 @@ export default function App() {
           {menu === p.id && <div className="flex flex-wrap justify-end gap-2 px-4 pt-2"><button className={secondary} onClick={() => { setMenu(undefined); openProfile(p.by) }}>Ver perfil</button>{p.by === 0 && <><button className={secondary} onClick={() => openPostAction(p.id, 'Editar publicação')}>Editar</button><button className={`${secondary} text-red-300`} onClick={() => openPostAction(p.id, 'Excluir publicação')}>Excluir</button></>}</div>}
           <p className="break-words px-4 py-3 leading-relaxed text-slate-200">{p.text}</p>
           {p.image && (galleryErrors.includes(p.id) ? <div className="grid aspect-video place-items-center bg-raised text-muted"><span>Imagem indisponível</span></div> : <div className="relative"><img src={p.image} alt={p.id === 1 ? 'Jogadores em campo sob refletores à noite' : 'Foto da publicação'} className="aspect-[2/1] w-full object-cover object-[center_53%]" onError={() => setGalleryErrors(old => [...old, p.id])}/>{p.id === 1 && <span className="absolute left-4 top-4 flex items-center gap-1.5 rounded-md bg-acid px-2 py-1 text-xs font-extrabold tracking-wider text-ink uppercase"><Icon name="bolt" size={13}/> Da comunidade</span>}</div>)}
-          {p.clip && <PostVideo post={p}/>}
+          {p.clip && <><div className="px-4 pb-3"><SkillBadges post={p}/></div><PostVideo post={p}/></>}
           <div className="flex items-center gap-1 border-t border-edge px-3 py-1 sm:gap-4">
             <button className={`flex min-h-11 min-w-11 items-center justify-center gap-2 rounded-lg px-2 ${p.liked ? 'text-acid' : 'text-muted hover:text-acid'}`} aria-label={`${p.liked ? 'Descurtir' : 'Curtir'}, ${p.likes} curtidas`} aria-pressed={!!p.liked} onClick={() => patchPost(p.id, x => ({ ...x, liked: !x.liked, likes: x.likes + (x.liked ? -1 : 1) }))}><Icon name="heart" size={18}/>{p.likes}</button>
             <button className="flex min-h-11 min-w-11 items-center justify-center gap-2 rounded-lg px-2 text-muted hover:text-acid" aria-label={`Comentários, ${p.comments.length}`} aria-expanded={comment === p.id} onClick={() => setComment(comment === p.id ? undefined : p.id)}><Icon name="chat" size={18}/>{p.comments.length}</button>
@@ -297,21 +344,39 @@ export default function App() {
           {!upcoming.some(({ g }) => matches(data.places[g.place].name)) && message('Nenhum jogo encontrado.')}
         </>}
         {view === 'Quadras' && (data.places.some(p => matches(p.name)) ? data.places.filter(p => matches(p.name)).map((p, i) => <section className={`${card} flex gap-3 p-4`} key={i}><span className="grid size-11 shrink-0 place-items-center rounded-xl bg-acid/12 text-acid"><Icon name="pin"/></span><div><h2 className="font-bold">{p.name}</h2><p className="mt-1 text-muted">{p.type} · {p.access}</p></div></section>) : message('Nenhum local encontrado.'))}
-        {view === 'Ranking' && <section className={`${card} grid gap-3 p-4`}><Select label="Classificar por" name="metric" value={metric} change={setMetric} options={['Pontos', 'Gols', 'Defesas', 'Desarmes', 'Estrelas']}/>{ranked(metric).map((p, i) => matches(p.name) && <RankRow key={i} p={p} i={i} score={valueOf(p, metric)} label={metric.toLowerCase()}/>)}{!data.players.some(p => matches(p.name)) && <p className="text-muted">Nenhum jogador encontrado.</p>}</section>}
+        {view === 'Ranking' && <section className={`${card} grid gap-4 p-4 sm:p-5`}>
+          <div className="flex items-center gap-3"><span className="grid size-11 shrink-0 place-items-center rounded-xl bg-acid/12 text-acid"><Icon name="trophy"/></span><div><h2 className="font-display text-2xl font-bold uppercase">Ranking Skills</h2><p className="text-muted">1 ponto a cada 100 curtidas no mesmo vídeo.</p></div></div>
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4" aria-label="Alcance do ranking">{rankScopes.map((scope, i) => <button key={scope} className={`${secondary} ${rankScope === scope ? 'border-acid/40 bg-acid/12 text-acid' : ''}`} aria-pressed={rankScope === scope} onClick={() => { setRankScope(scope); setRankRegion('') }}>{['Global', 'Por país', 'Por estado', 'Por cidade'][i]}</button>)}</div>
+          <div className="grid gap-3 sm:grid-cols-2">
+            {rankScope !== 'Global' && regions.length > 0 && <label className="grid gap-1.5 font-medium">{geography[rankScopes.indexOf(rankScope) - 1][1]}<select className={field} value={region} onChange={e => setRankRegion(e.target.value)}>{regions.map(([key, label]) => <option value={key} key={key}>{label}</option>)}</select></label>}
+            <Select label="Categoria" name="rank-category" value={rankCategory} change={setRankCategory} options={['Todas', ...skillCategories]}/>
+          </div>
+          <div className="grid gap-2" aria-live="polite">
+            {leaderboard.map((row, i) => matches(data.players[row.id].name) && <RankRow key={row.id} p={data.players[row.id]} i={i} score={row.score} label="pts" detail={`${row.videos} ${row.videos === 1 ? 'vídeo' : 'vídeos'} · ${row.likes} curtidas`} />)}
+            {!leaderboard.some(row => matches(data.players[row.id].name)) && <p className="rounded-xl bg-base p-4 text-muted">{query ? 'Nenhum jogador encontrado.' : 'Ainda não há vídeos públicos inscritos neste recorte.'}</p>}
+          </div>
+          <p className="text-muted">Só vídeos originais de perfis públicos concorrem. Em caso de empate, fica na frente quem tem mais curtidas neste recorte. Dados deste navegador.</p>
+        </section>}
         {view === 'Encerrar partida' && <section className={`${card} p-4`}><p className="mb-4 text-muted">Registre os lances e avalie os colegas para atualizar o ranking local.</p><Form action="Finalizar partida" onSave={d => { setData(s => ({ ...s, players: s.players.map((p, i) => ({ ...p, goals: p.goals + num(d, `goals${i}`), saves: p.saves + num(d, `saves${i}`), tackles: p.tackles + num(d, `tackles${i}`), sum: p.sum + num(d, `rating${i}`), votes: p.votes + (i ? 1 : 0) })) })); go('Ranking'); done('Partida registrada.') }}><Select label="Local da partida" name="place" options={data.places.map(p => p.name)}/>{data.players.map((p, i) => <fieldset key={i} className="grid grid-cols-2 gap-2 rounded-xl border border-edge p-3 sm:grid-cols-4"><legend className="px-2 font-bold">{p.name}</legend>{[['Gols', 'goals'], ['Defesas', 'saves'], ['Desarmes', 'tackles']].map(([l, k]) => <Input key={k} label={l} name={`${k}${i}`} type="number" min={0} value={0}/>)}{i > 0 && <Select label="Nota" name={`rating${i}`} options={['1', '2', '3', '4', '5']} value="3"/>}</fieldset>)}</Form></section>}
       </main>
       <aside className="hidden min-[1180px]:block">
         <div className="sticky top-24 grid gap-5">
           <section className={`${card} overflow-hidden`}><div className="flex items-center gap-2 border-b border-edge px-4 py-3"><span className="grid size-8 place-items-center rounded-lg bg-acid/12 text-acid"><Icon name="calendar" size={17}/></span><h2 className="font-display text-[23px] font-bold uppercase">Próximo jogo</h2></div><div className="grid gap-3 p-4">{next ? <><span className="w-fit rounded-md bg-acid/12 px-2 py-1 text-xs font-bold tracking-wide text-acid uppercase">Vagas abertas</span><h3 className="text-lg leading-tight font-extrabold">{data.places[next.place].name}</h3><p className="flex items-center gap-2 text-muted"><Icon name="clock" size={17}/>{fmtDate(next.date)} · {fmtTime(next.date)}</p><p className="flex items-center gap-2 text-muted"><Icon name="pin" size={17}/>{data.places[next.place].type} · {data.places[next.place].access}</p></> : <p className="text-muted">Nenhum jogo marcado.</p>}<button className={`${primary} mt-1`} onClick={() => go('Jogos')}>{next ? 'Ver jogo' : 'Abrir agenda'} <Icon name="arrow" size={17}/></button></div></section>
-          <section className={`${card} overflow-hidden`}><div className="flex items-center gap-2 border-b border-edge px-4 py-3"><span className="grid size-8 place-items-center rounded-lg bg-acid/12 text-acid"><Icon name="trophy" size={17}/></span><h2 className="font-display text-[23px] font-bold uppercase">Destaques do ranking</h2></div><div className="grid gap-1 p-3">{ranked('Pontos').slice(0, 3).map((p, i) => <RankRow key={i} p={p} i={i} score={points(p)} label="pts"/>)}<button className={`${secondary} mt-2 text-acid`} onClick={() => go('Ranking')}>Ver ranking completo <Icon name="arrow" size={16}/></button></div></section>
+          <section className={`${card} overflow-hidden`}><div className="flex items-center gap-2 border-b border-edge px-4 py-3"><span className="grid size-8 place-items-center rounded-lg bg-acid/12 text-acid"><Icon name="trophy" size={17}/></span><h2 className="font-display text-[23px] font-bold uppercase">Ranking global Skills</h2></div><div className="grid gap-1 p-3">{globalLeaders.slice(0, 3).map((row, i) => <RankRow key={row.id} p={data.players[row.id]} i={i} score={row.score} label="pts"/>)}{!globalLeaders.length && <p className="px-1 py-2 text-muted">Nenhum vídeo inscrito no global ainda.</p>}<button className={`${secondary} mt-2 text-acid`} onClick={() => { setRankScope('Global'); setRankRegion(''); setRankCategory('Todas'); go('Ranking') }}>Ver ranking completo <Icon name="arrow" size={16}/></button></div></section>
           <p className="px-1 text-muted">Feito para quem joga de verdade.</p>
         </div>
       </aside>
     </div>
     <nav aria-label="Navegação mobile" className="fixed inset-x-0 bottom-0 z-20 grid grid-cols-5 border-t border-edge bg-panel px-1 pt-1 pb-[max(.35rem,env(safe-area-inset-bottom))] lg:hidden">{nav.slice(0, 5).map(([name, glyph]) => <button className={`grid min-h-14 place-content-center justify-items-center gap-1 rounded-lg font-semibold ${view === name ? 'bg-acid/12 text-acid' : 'text-muted hover:text-white'}`} key={name} aria-current={view === name ? 'page' : undefined} onClick={() => go(name)}><Icon name={glyph} size={19}/>{name}</button>)}</nav>
     {toast && <div role="status" className="fixed right-4 bottom-20 z-30 flex max-w-[calc(100%-2rem)] items-center gap-2 rounded-xl border border-acid/40 bg-panel px-4 py-3 text-acid shadow-xl lg:bottom-6"><Icon name="check"/>{toast}</div>}
-    {modal && <Modal key={modal} title={modal === 'Vídeo' ? 'Publicar vídeo' : modal === 'Foto' ? 'Publicar foto' : modal === 'Publicar' ? 'Nova publicação' : modal} close={() => setModal('')}>
-      {['Publicar', 'Foto', 'Vídeo'].includes(modal) && <Form action={modal === 'Vídeo' ? 'Publicar vídeo (+5 pontos)' : 'Publicar'} onSave={publish}><label className="grid gap-2">Texto da publicação<textarea autoFocus name="text" className={field} required maxLength={1000} rows={4} placeholder="O que rolou no jogo?" /></label>{modal !== 'Publicar' && <><label className="grid gap-2">Arquivo<input required name="media" className={field} type="file" accept={modal === 'Vídeo' ? 'video/*' : 'image/*'}/></label><p className="text-muted">{modal === 'Vídeo' ? 'O vídeo é salvo neste navegador. Só perfis públicos aparecem em Skills.' : 'A foto fica disponível até recarregar a página.'}</p></>}</Form>}
+    {modal && <Modal key={modal} title={modal === 'Vídeo' ? 'Publicar vídeo' : modal === 'Foto' ? 'Publicar foto' : modal === 'Publicar' ? 'Nova publicação' : modal} close={() => { setFormError(''); setModal('') }}>
+      {['Publicar', 'Foto', 'Vídeo'].includes(modal) && <Form action={modal === 'Vídeo' ? 'Publicar vídeo' : 'Publicar'} onSave={publish}>
+        <label className="grid gap-2">Texto da publicação<textarea autoFocus name="text" className={field} required maxLength={1000} rows={3} placeholder="O que rolou no jogo?" /></label>
+        {modal !== 'Publicar' && <label className="grid gap-2">Arquivo<input required name="media" className={field} type="file" accept={modal === 'Vídeo' ? 'video/*' : 'image/*'}/></label>}
+        {modal === 'Vídeo' && <><SkillEntryFields/><p className="text-muted">{me.private ? 'Seu perfil está privado. O vídeo só entra no ranking quando o perfil ficar público.' : 'O vídeo é salvo neste navegador.'}</p></>}
+        {modal === 'Foto' && <p className="text-muted">A foto fica disponível até recarregar a página.</p>}
+        {formError && <p role="alert" className="text-red-300">{formError}</p>}
+      </Form>}
       {modal === 'Notificações' && <p className="text-muted">{next ? `Próximo jogo: ${data.places[next.place].name}, ${fmtDate(next.date)} às ${fmtTime(next.date)}.` : 'Nenhuma novidade por aqui.'}</p>}
       {modal === 'Compartilhar publicação' && activePost && <div className="grid gap-3">
         <p className="text-muted">Republique no feed local ou envie o texto. Fotos, vídeos e comentários locais não acompanham o envio.</p>
@@ -356,6 +421,16 @@ export default function App() {
   </>
 }
 
+function SkillBadges({ post }: { post: Post }) {
+  if (!post.entry) return <p className="text-muted">{post.original ? 'Republicação · não pontua' : 'Vídeo sem inscrição no ranking'}</p>
+  const remainder = post.likes % likesPerPoint
+  const label = `${post.entry.scope}${post.entry.region.length ? ` · ${post.entry.region.join(' · ')}` : ''}`
+  return <div className="grid gap-1.5"><div className="flex flex-wrap gap-2">
+    <span className="rounded-md bg-acid/12 px-2 py-1 text-xs font-bold text-acid">{post.entry.category}</span>
+    <span className="max-w-full rounded-md bg-raised px-2 py-1 text-xs font-bold break-words text-slate-100">{label}</span>
+  </div><p className="text-muted">{skillPoints(post)} {skillPoints(post) === 1 ? 'ponto' : 'pontos'} · {likesPerPoint - remainder} curtidas para o próximo ponto</p></div>
+}
+
 function SkillCard({ post, player, open, like, share }: { post: Post; player: Player; open: () => void; like: () => void; share: () => void }) {
   return <article className={`${card} snap-start overflow-hidden`}>
     <div className="relative grid h-[clamp(230px,47dvh,480px)] place-items-center bg-black">
@@ -364,11 +439,12 @@ function SkillCard({ post, player, open, like, share }: { post: Post; player: Pl
     <div className="grid gap-2 px-3 pt-2 pb-3">
       <button className="flex min-h-11 items-center gap-2 justify-self-start text-left font-bold hover:text-acid" onClick={open}><Avatar player={player} size={32}/>{player.name}</button>
       <p className="line-clamp-2 break-words">{post.text}</p>
+      <SkillBadges post={post}/>
       <div className="flex flex-wrap gap-2"><button className={`${secondary} ${post.liked ? 'text-acid' : ''}`} aria-pressed={!!post.liked} onClick={like}><Icon name="heart" size={17}/>{post.liked ? 'Curtido' : 'Curtir'} · {post.likes}</button><button className={secondary} onClick={share}><Icon name="share" size={17}/> Compartilhar</button></div>
     </div>
   </article>
 }
 
-function RankRow({ p, i, score, label }: { p: Player; i: number; score: number; label: string }) {
-  return <div className="flex min-h-[57px] items-center gap-2.5 rounded-xl bg-base/55 px-2.5 py-2"><span className={`w-4 shrink-0 text-center font-display text-xl font-bold ${i === 0 ? 'text-acid' : 'text-muted'}`}>{i + 1}</span><Avatar player={p} size={33}/><div className="min-w-0 flex-1"><p className="truncate font-bold">{p.name}</p><p className="text-muted">{p.pos}</p></div><span className="shrink-0 text-right font-bold text-acid">{score} <span className="font-medium text-muted">{label}</span></span></div>
+function RankRow({ p, i, score, label, detail }: { p: Player; i: number; score: number; label: string; detail?: string }) {
+  return <div className="flex min-h-[57px] items-center gap-2.5 rounded-xl bg-base/55 px-2.5 py-2"><span className={`w-6 shrink-0 text-center font-display text-xl font-bold ${i === 0 ? 'text-acid' : 'text-muted'}`}>{i + 1}</span><Avatar player={p} size={33}/><div className="min-w-0 flex-1"><p className="truncate font-bold">{p.name}</p><p className="text-muted">{detail ?? p.pos}</p></div><span className="shrink-0 text-right font-bold text-acid">{score} <span className="font-medium text-muted">{label}</span></span></div>
 }
